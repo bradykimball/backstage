@@ -23,12 +23,16 @@ import {
   SignInPageProps,
   useApi,
   useApp,
+  useAnalytics,
 } from '@backstage/core-plugin-api';
+import { BUIProvider } from '@backstage/ui';
 import { InternalAppContext } from './InternalAppContext';
 import { isReactRouterBeta } from './isReactRouterBeta';
 import { RouteTracker } from '../routing/RouteTracker';
 import { Route, Routes } from 'react-router-dom';
 import { AppIdentityProxy } from '../apis/implementations/IdentityApi/AppIdentityProxy';
+import { useBUINavigation } from './useBUINavigation';
+import { LegacyBUIProvider } from './LegacyBUIProvider';
 
 /**
  * Get the app base path from the configured app baseUrl.
@@ -143,18 +147,29 @@ export function AppRouter(props: AppRouterProps) {
     if (isReactRouterBeta()) {
       return (
         <RouterComponent>
-          <RouteTracker routeObjects={routeObjects} />
-          <Routes>
-            <Route path={mountPath} element={<>{props.children}</>} />
-          </Routes>
+          <LegacyBUIProvider>
+            <BUIProvider useAnalytics={useAnalytics}>
+              <RouteTracker routeObjects={routeObjects} />
+              <Routes>
+                <Route path={mountPath} element={<>{props.children}</>} />
+              </Routes>
+            </BUIProvider>
+          </LegacyBUIProvider>
         </RouterComponent>
       );
     }
 
     return (
       <RouterComponent basename={basePath}>
-        <RouteTracker routeObjects={routeObjects} />
-        {props.children}
+        <LegacyBUIProvider>
+          <BUIProvider
+            useAnalytics={useAnalytics}
+            useNavigation={useBUINavigation}
+          >
+            <RouteTracker routeObjects={routeObjects} />
+            {props.children}
+          </BUIProvider>
+        </LegacyBUIProvider>
       </RouterComponent>
     );
   }
@@ -162,28 +177,39 @@ export function AppRouter(props: AppRouterProps) {
   if (isReactRouterBeta()) {
     return (
       <RouterComponent>
-        <RouteTracker routeObjects={routeObjects} />
-        <SignInPageWrapper
-          component={SignInPageComponent}
-          appIdentityProxy={appIdentityProxy}
-        >
-          <Routes>
-            <Route path={mountPath} element={<>{props.children}</>} />
-          </Routes>
-        </SignInPageWrapper>
+        <LegacyBUIProvider>
+          <BUIProvider useAnalytics={useAnalytics}>
+            <RouteTracker routeObjects={routeObjects} />
+            <SignInPageWrapper
+              component={SignInPageComponent}
+              appIdentityProxy={appIdentityProxy}
+            >
+              <Routes>
+                <Route path={mountPath} element={<>{props.children}</>} />
+              </Routes>
+            </SignInPageWrapper>
+          </BUIProvider>
+        </LegacyBUIProvider>
       </RouterComponent>
     );
   }
 
   return (
     <RouterComponent basename={basePath}>
-      <RouteTracker routeObjects={routeObjects} />
-      <SignInPageWrapper
-        component={SignInPageComponent}
-        appIdentityProxy={appIdentityProxy}
-      >
-        {props.children}
-      </SignInPageWrapper>
+      <LegacyBUIProvider>
+        <BUIProvider
+          useAnalytics={useAnalytics}
+          useNavigation={useBUINavigation}
+        >
+          <RouteTracker routeObjects={routeObjects} />
+          <SignInPageWrapper
+            component={SignInPageComponent}
+            appIdentityProxy={appIdentityProxy}
+          >
+            {props.children}
+          </SignInPageWrapper>
+        </BUIProvider>
+      </LegacyBUIProvider>
     </RouterComponent>
   );
 }

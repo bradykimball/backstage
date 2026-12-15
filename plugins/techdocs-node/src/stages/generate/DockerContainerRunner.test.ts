@@ -15,7 +15,7 @@
  */
 
 import fs from 'fs-extra';
-import Stream, { PassThrough } from 'stream';
+import Stream, { PassThrough } from 'node:stream';
 import { DockerContainerRunner, UserOptions } from './DockerContainerRunner';
 import { createMockDirectory } from '@backstage/backend-test-utils';
 
@@ -95,6 +95,51 @@ describe('DockerContainerRunner', () => {
     });
 
     expect(mockPull).not.toHaveBeenCalled();
+    expect(mockRun).toHaveBeenCalled();
+  });
+
+  it('should pass pull options to the docker client when pullImage is not set', async () => {
+    const pullOptions = {
+      authconfig: {
+        username: 'user',
+        password: 'pass',
+      },
+    };
+
+    await containerTaskApi.runContainer({
+      imageName,
+      args,
+      pullOptions,
+    });
+
+    expect(mockPull).toHaveBeenCalledWith(
+      imageName,
+      pullOptions,
+      expect.any(Function),
+    );
+    expect(mockRun).toHaveBeenCalled();
+  });
+
+  it('should pass pull options to the docker client when pullImage is true', async () => {
+    const pullOptions = {
+      authconfig: {
+        username: 'user',
+        password: 'pass',
+      },
+    };
+
+    await containerTaskApi.runContainer({
+      imageName,
+      args,
+      pullImage: true,
+      pullOptions,
+    });
+
+    expect(mockPull).toHaveBeenCalledWith(
+      imageName,
+      pullOptions,
+      expect.any(Function),
+    );
     expect(mockRun).toHaveBeenCalled();
   });
 

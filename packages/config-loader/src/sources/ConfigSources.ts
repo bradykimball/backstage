@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { resolve as resolvePath } from 'path';
+import { resolve as resolvePath } from 'node:path';
 import fs from 'fs-extra';
 import { Config, ConfigReader } from '@backstage/config';
 import parseArgs from 'minimist';
@@ -27,7 +27,7 @@ import {
 } from './RemoteConfigSource';
 import { ConfigSource, SubstitutionFunc } from './types';
 import { ObservableConfigProxy } from './ObservableConfigProxy';
-import { findPaths } from '@backstage/cli-common';
+import { targetPaths } from '@backstage/cli-common';
 
 /**
  * A target to read configuration from.
@@ -157,7 +157,7 @@ export class ConfigSources {
   static defaultForTargets(
     options: ConfigSourcesDefaultForTargetsOptions,
   ): ConfigSource {
-    const rootDir = options.rootDir ?? findPaths(process.cwd()).targetRoot;
+    const rootDir = options.rootDir ?? targetPaths.rootDir;
 
     const argSources = options.targets.map(arg => {
       if (arg.type === 'url') {
@@ -182,16 +182,13 @@ export class ConfigSources {
     if (argSources.length === 0) {
       const defaultPath = resolvePath(rootDir, 'app-config.yaml');
       const localPath = resolvePath(rootDir, 'app-config.local.yaml');
-      const envPath = resolvePath(
-        rootDir,
-        `app-config.${process.env.BACKSTAGE_ENV}.yaml`,
-      );
-      const envLocalPath = resolvePath(
-        rootDir,
-        `app-config.${process.env.BACKSTAGE_ENV}.local.yaml`,
-      );
       const alwaysIncludeDefaultConfigSource =
         !options.allowMissingDefaultConfig;
+
+      const envs = (process.env.BACKSTAGE_ENV ?? '')
+        .split(',')
+        .map(e => e.trim())
+        .filter(Boolean);
 
       if (alwaysIncludeDefaultConfigSource || fs.pathExistsSync(defaultPath)) {
         argSources.push(
@@ -203,14 +200,17 @@ export class ConfigSources {
         );
       }
 
-      if (process.env.BACKSTAGE_ENV && fs.pathExistsSync(envPath)) {
-        argSources.push(
-          FileConfigSource.create({
-            watch: options.watch,
-            path: envPath,
-            substitutionFunc: options.substitutionFunc,
-          }),
-        );
+      for (const env of envs) {
+        const envPath = resolvePath(rootDir, `app-config.${env}.yaml`);
+        if (fs.pathExistsSync(envPath)) {
+          argSources.push(
+            FileConfigSource.create({
+              watch: options.watch,
+              path: envPath,
+              substitutionFunc: options.substitutionFunc,
+            }),
+          );
+        }
       }
 
       if (fs.pathExistsSync(localPath)) {
@@ -223,14 +223,20 @@ export class ConfigSources {
         );
       }
 
-      if (process.env.BACKSTAGE_ENV && fs.pathExistsSync(envLocalPath)) {
-        argSources.push(
-          FileConfigSource.create({
-            watch: options.watch,
-            path: envLocalPath,
-            substitutionFunc: options.substitutionFunc,
-          }),
+      for (const env of envs) {
+        const envLocalPath = resolvePath(
+          rootDir,
+          `app-config.${env}.local.yaml`,
         );
+        if (fs.pathExistsSync(envLocalPath)) {
+          argSources.push(
+            FileConfigSource.create({
+              watch: options.watch,
+              path: envLocalPath,
+              substitutionFunc: options.substitutionFunc,
+            }),
+          );
+        }
       }
     }
 

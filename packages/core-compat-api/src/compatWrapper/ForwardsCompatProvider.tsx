@@ -15,6 +15,7 @@
  */
 
 import {
+  IconComponent,
   ApiHolder,
   ApiRef,
   AppContext,
@@ -26,9 +27,8 @@ import {
   SwappableComponentsApi,
   ErrorDisplayProps,
   NotFoundErrorPageProps,
-  ProgressProps,
   ExternalRouteRef,
-  IconComponent,
+  IconElement,
   IconsApi,
   RouteFunc,
   RouteRef,
@@ -41,7 +41,7 @@ import {
   NotFoundErrorPage,
   ErrorDisplay,
 } from '@backstage/frontend-plugin-api';
-import { ComponentType, useMemo } from 'react';
+import { ComponentType, createElement, useMemo } from 'react';
 import { ReactNode } from 'react';
 import { toLegacyPlugin } from './BackwardsCompatProvider';
 // eslint-disable-next-line @backstage/no-relative-monorepo-imports
@@ -52,7 +52,7 @@ import { type RouteResolver } from '../../../core-plugin-api/src/routing/useRout
 import { convertLegacyRouteRef } from '../convertLegacyRouteRef';
 
 class CompatComponentsApi implements SwappableComponentsApi {
-  readonly #Progress: ComponentType<ProgressProps>;
+  readonly #Progress: ComponentType<{}>;
   readonly #NotFoundErrorPage: ComponentType<NotFoundErrorPageProps>;
   readonly #ErrorBoundaryFallback: ComponentType<ErrorDisplayProps>;
 
@@ -99,6 +99,11 @@ class CompatIconsApi implements IconsApi {
     this.#app = app;
   }
 
+  icon(key: string): IconElement | undefined {
+    const Icon = this.#app.getSystemIcon(key);
+    return Icon ? createElement(Icon) : undefined;
+  }
+
   getIcon(key: string): IconComponent | undefined {
     return this.#app.getSystemIcon(key);
   }
@@ -109,6 +114,11 @@ class CompatIconsApi implements IconsApi {
 }
 
 class CompatRouteResolutionApi implements RouteResolutionApi {
+  resolvePath(): ReturnType<RouteResolutionApi['resolvePath']> {
+    // The old frontend system has no app-node route tree.
+    return { matches: [] };
+  }
+
   readonly #routeResolver: RouteResolver;
 
   constructor(routeResolver: RouteResolver) {
@@ -141,7 +151,8 @@ class ForwardsCompatApis implements ApiHolder {
   get<T>(ref: ApiRef<any>): T | undefined {
     if (ref.id === swappableComponentsApiRef.id) {
       return this.#componentsApi as T;
-    } else if (ref.id === iconsApiRef.id) {
+    } else if (ref.id === iconsApiRef.id || ref.id === 'core.icons') {
+      // Older plugins still request the original icons API ID.
       return this.#iconsApi as T;
     } else if (ref.id === routeResolutionApiRef.id) {
       return this.#routeResolutionApi as T;

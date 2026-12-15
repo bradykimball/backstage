@@ -14,62 +14,132 @@
  * limitations under the License.
  */
 
-import {
-  compatWrapper,
-  convertLegacyRouteRef,
-} from '@backstage/core-compat-api';
+import { convertLegacyRouteRef } from '@backstage/core-compat-api';
 import {
   coreExtensionData,
   createExtensionInput,
+  createExtensionDataRef,
+  createExtensionBlueprint,
   PageBlueprint,
 } from '@backstage/frontend-plugin-api';
+import { z } from 'zod/v4';
+import { entityRouteRef } from '@backstage/plugin-catalog-react';
 import {
-  AsyncEntityProvider,
-  entityRouteRef,
-} from '@backstage/plugin-catalog-react';
-import {
-  EntityHeaderBlueprint,
+  defaultEntityContentGroupDefinitions,
   EntityContentBlueprint,
-  defaultEntityContentGroups,
   EntityContextMenuItemBlueprint,
+  EntityHeaderBlueprint,
+  EntityHeaderLayoutBlueprint,
+  EntityContentGroupDefinitions,
 } from '@backstage/plugin-catalog-react/alpha';
+import CategoryIcon from '@material-ui/icons/Category';
 import { rootRouteRef } from '../routes';
-import { useEntityFromUrl } from '../components/CatalogEntityPage/useEntityFromUrl';
 import { buildFilterFn } from './filter/FilterWrapper';
+import type { CatalogExportSettings } from '../components/CatalogExportButton';
+
+const catalogExportConfigDataRef = createExtensionDataRef<{
+  exporters?: CatalogExportSettings['exporters'];
+  columns?: CatalogExportSettings['columns'];
+  onSuccess?: CatalogExportSettings['onSuccess'];
+  onError?: CatalogExportSettings['onError'];
+}>().with({
+  id: 'catalog.export-customization',
+});
+
+/**
+ * Blueprint for creating catalog export configuration extensions.
+ * @public
+ */
+export const CatalogExportConfigBlueprint = createExtensionBlueprint({
+  kind: 'catalog-export-config',
+  attachTo: { id: 'page:catalog', input: 'exportConfig' },
+  output: [catalogExportConfigDataRef],
+  factory(params: {
+    exporters?: CatalogExportSettings['exporters'];
+    columns?: CatalogExportSettings['columns'];
+    onSuccess?: CatalogExportSettings['onSuccess'];
+    onError?: CatalogExportSettings['onError'];
+  }) {
+    return [catalogExportConfigDataRef(params)];
+  },
+});
 
 export const catalogPage = PageBlueprint.makeWithOverrides({
   inputs: {
     filters: createExtensionInput([coreExtensionData.reactElement]),
+    exportConfig: createExtensionInput([catalogExportConfigDataRef.optional()]),
   },
-  config: {
-    schema: {
-      pagination: z =>
-        z
-          .union([
-            z.boolean(),
-            z.object({
-              mode: z.enum(['cursor', 'offset']),
-              limit: z.number().optional(),
-              offset: z.number().optional(),
-            }),
-          ])
-          .default(true),
-    },
+  configSchema: {
+    pagination: z
+      .union([
+        z.boolean(),
+        z.object({
+          mode: z.enum(['cursor', 'offset']),
+          limit: z.number().optional(),
+          offset: z.number().optional(),
+        }),
+      ])
+      .default(true),
+    exportSettings: z
+      .object({
+        /** When true, displays the export button in the catalog interface. */
+        enabled: z.boolean().optional(),
+        /**
+         * When true, hides the built-in CSV and JSON export options.
+         * Useful when only custom exporters (provided via extensions) should be available.
+         */
+        disableBuiltinExporters: z.boolean().optional(),
+      })
+      .optional(),
   },
   factory(originalFactory, { inputs, config }) {
     return originalFactory({
       path: '/catalog',
-      routeRef: convertLegacyRouteRef(rootRouteRef),
+      routeRef: rootRouteRef,
+      icon: <CategoryIcon fontSize="inherit" />,
+      title: 'Catalog',
       loader: async () => {
-        const { BaseCatalogPage } = await import('../components/CatalogPage');
+        const { NfsDefaultCatalogPage } = await import(
+          '../components/CatalogPage/DefaultCatalogPage'
+        );
         const filters = inputs.filters.map(filter =>
           filter.get(coreExtensionData.reactElement),
         );
-        return compatWrapper(
-          <BaseCatalogPage
+
+        // Merge export customizers from all attached extensions
+        const mergedExportSettings: CatalogExportSettings = {
+          ...config.exportSettings,
+        };
+
+        for (const exportConfigInput of inputs.exportConfig) {
+          const data = exportConfigInput.get(catalogExportConfigDataRef);
+          if (data) {
+            if (data.exporters) {
+              mergedExportSettings.exporters = {
+                ...mergedExportSettings.exporters,
+                ...data.exporters,
+              };
+            }
+            if (data.columns && !mergedExportSettings.columns) {
+              mergedExportSettings.columns = data.columns;
+            }
+            if (data.onSuccess && !mergedExportSettings.onSuccess) {
+              mergedExportSettings.onSuccess = data.onSuccess;
+            }
+            if (data.onError && !mergedExportSettings.onError) {
+              mergedExportSettings.onError = data.onError;
+            }
+          }
+        }
+
+        return (
+          <NfsDefaultCatalogPage
             filters={<>{filters}</>}
             pagination={config.pagination}
-          />,
+            exportSettings={
+              mergedExportSettings.enabled ? mergedExportSettings : undefined
+            }
+          />
         );
       },
     });
@@ -79,6 +149,10 @@ export const catalogPage = PageBlueprint.makeWithOverrides({
 export const catalogEntityPage = PageBlueprint.makeWithOverrides({
   name: 'entity',
   inputs: {
+    headerLayouts: createExtensionInput([
+      EntityHeaderLayoutBlueprint.dataRefs.component,
+      EntityHeaderLayoutBlueprint.dataRefs.filterFunction.optional(),
+    ]),
     headers: createExtensionInput([
       EntityHeaderBlueprint.dataRefs.element.optional(),
       EntityHeaderBlueprint.dataRefs.filterFunction.optional(),
@@ -88,133 +162,123 @@ export const catalogEntityPage = PageBlueprint.makeWithOverrides({
       coreExtensionData.routePath,
       coreExtensionData.routeRef.optional(),
       EntityContentBlueprint.dataRefs.title,
+      EntityContentBlueprint.dataRefs.titleTranslation.optional(),
       EntityContentBlueprint.dataRefs.filterFunction.optional(),
       EntityContentBlueprint.dataRefs.filterExpression.optional(),
       EntityContentBlueprint.dataRefs.group.optional(),
+      EntityContentBlueprint.dataRefs.icon.optional(),
     ]),
     contextMenuItems: createExtensionInput([
-      coreExtensionData.reactElement,
+      EntityContextMenuItemBlueprint.dataRefs.data,
       EntityContextMenuItemBlueprint.dataRefs.filterFunction.optional(),
     ]),
   },
-  config: {
-    schema: {
-      groups: z =>
-        z
-          .array(z.record(z.string(), z.object({ title: z.string() })))
-          .optional(),
-    },
+  configSchema: {
+    groups: z
+      .array(
+        z.record(
+          z.string(),
+          z.object({
+            title: z.string(),
+            icon: z.string().optional(),
+            aliases: z.array(z.string()).optional(),
+            contentOrder: z.enum(['title', 'natural']).optional(),
+          }),
+        ),
+      )
+      .optional(),
+    defaultContentOrder: z
+      .enum(['title', 'natural'])
+      .optional()
+      .default('title'),
+    showNavItemIcons: z.boolean().optional().default(false),
   },
   factory(originalFactory, { config, inputs }) {
     return originalFactory({
       path: '/catalog/:namespace/:kind/:name',
-      routeRef: convertLegacyRouteRef(entityRouteRef),
+      // NOTE: The `convertLegacyRouteRef` call here ensures that this route ref
+      // is mutated to support the new frontend system. Removing this conversion
+      // is a potentially breaking change since this is a singleton and the
+      // route refs from `core-plugin-api` used to not support the new format.
+      // This shouldn't be removed until we completely deprecate the
+      // `core-compat-api` package.
+      routeRef: convertLegacyRouteRef(entityRouteRef), // READ THE ABOVE
       loader: async () => {
-        const { EntityLayout } = await import('./components/EntityLayout');
+        const { CatalogEntityPage } = await import(
+          './components/CatalogEntityPage'
+        );
 
         const menuItems = inputs.contextMenuItems.map(item => ({
-          element: item.get(coreExtensionData.reactElement),
+          data: item.get(EntityContextMenuItemBlueprint.dataRefs.data),
+          node: item.node,
           filter:
             item.get(EntityContextMenuItemBlueprint.dataRefs.filterFunction) ??
             (() => true),
         }));
 
-        type Groups = Record<
-          string,
-          { title: string; items: Array<(typeof inputs.contents)[0]> }
-        >;
-
         // Get available headers, sorted by if they have a filter function or not.
         // TODO(blam): we should really have priority or some specificity here which can be used to sort the headers.
         // That can be done with embedding the priority in the dataRef alongside the filter function.
+        const headerLayouts = inputs.headerLayouts
+          .map(layout => {
+            const filterFunction = layout.get(
+              EntityHeaderLayoutBlueprint.dataRefs.filterFunction,
+            );
+            return {
+              Component: layout.get(
+                EntityHeaderLayoutBlueprint.dataRefs.component,
+              ),
+              filter: filterFunction ?? (() => true),
+              hasFilter: Boolean(filterFunction),
+            };
+          })
+          .sort((a, b) => Number(b.hasFilter) - Number(a.hasFilter));
+
         const headers = inputs.headers
-          .map(header => ({
-            element: header.get(EntityHeaderBlueprint.dataRefs.element),
-            filter: header.get(EntityHeaderBlueprint.dataRefs.filterFunction),
-          }))
-          .sort((a, b) => {
-            if (a.filter && !b.filter) return -1;
-            if (!a.filter && b.filter) return 1;
-            return 0;
-          });
-
-        let groups = Object.entries(defaultEntityContentGroups).reduce<Groups>(
-          (rest, group) => {
-            const [groupId, groupValue] = group;
+          .map(header => {
+            const filterFunction = header.get(
+              EntityHeaderBlueprint.dataRefs.filterFunction,
+            );
             return {
-              ...rest,
-              [groupId]: { title: groupValue, items: [] },
+              element: header.get(EntityHeaderBlueprint.dataRefs.element),
+              filter: filterFunction ?? (() => true),
+              hasFilter: Boolean(filterFunction),
             };
-          },
-          {},
+          })
+          .sort((a, b) => Number(b.hasFilter) - Number(a.hasFilter));
+
+        const groupDefinitions =
+          config.groups?.reduce(
+            (rest, group) => ({ ...rest, ...group }),
+            {} as EntityContentGroupDefinitions,
+          ) ?? defaultEntityContentGroupDefinitions;
+
+        const routes = inputs.contents.map(output => ({
+          group: output.get(EntityContentBlueprint.dataRefs.group),
+          path: output.get(coreExtensionData.routePath),
+          title: output.get(EntityContentBlueprint.dataRefs.title),
+          titleTranslation: output.get(
+            EntityContentBlueprint.dataRefs.titleTranslation,
+          ),
+          icon: output.get(EntityContentBlueprint.dataRefs.icon),
+          if: buildFilterFn(
+            output.get(EntityContentBlueprint.dataRefs.filterFunction),
+            output.get(EntityContentBlueprint.dataRefs.filterExpression),
+          ),
+          children: output.get(coreExtensionData.reactElement),
+        }));
+
+        return (
+          <CatalogEntityPage
+            menuItems={menuItems}
+            headerLayouts={headerLayouts}
+            headers={headers}
+            routes={routes}
+            groupDefinitions={groupDefinitions}
+            defaultContentOrder={config.defaultContentOrder}
+            showNavItemIcons={config.showNavItemIcons}
+          />
         );
-
-        // config groups override default groups
-        if (config.groups) {
-          groups = config.groups.reduce<Groups>((rest, group) => {
-            const [groupId, groupValue] = Object.entries(group)[0];
-            return {
-              ...rest,
-              [groupId]: { title: groupValue.title, items: [] },
-            };
-          }, {});
-        }
-
-        for (const output of inputs.contents) {
-          const itemId = output.node.spec.id;
-          const itemTitle = output.get(EntityContentBlueprint.dataRefs.title);
-          const itemGroup = output.get(EntityContentBlueprint.dataRefs.group);
-          const group = itemGroup && groups[itemGroup];
-          if (!group) {
-            groups[itemId] = { title: itemTitle, items: [output] };
-            continue;
-          }
-          group.items.push(output);
-        }
-
-        const Component = () => {
-          const entityFromUrl = useEntityFromUrl();
-          const { entity } = entityFromUrl;
-          const filteredMenuItems = entity
-            ? menuItems.filter(i => i.filter(entity)).map(i => i.element)
-            : [];
-
-          const header = headers.find(
-            h => !h.filter || h.filter(entity!),
-          )?.element;
-
-          return (
-            <AsyncEntityProvider {...entityFromUrl}>
-              <EntityLayout
-                header={header}
-                contextMenuItems={filteredMenuItems}
-              >
-                {Object.values(groups).flatMap(({ title, items }) =>
-                  items.map(output => (
-                    <EntityLayout.Route
-                      group={title}
-                      key={output.get(coreExtensionData.routePath)}
-                      path={output.get(coreExtensionData.routePath)}
-                      title={output.get(EntityContentBlueprint.dataRefs.title)}
-                      if={buildFilterFn(
-                        output.get(
-                          EntityContentBlueprint.dataRefs.filterFunction,
-                        ),
-                        output.get(
-                          EntityContentBlueprint.dataRefs.filterExpression,
-                        ),
-                      )}
-                    >
-                      {output.get(coreExtensionData.reactElement)}
-                    </EntityLayout.Route>
-                  )),
-                )}
-              </EntityLayout>
-            </AsyncEntityProvider>
-          );
-        };
-
-        return compatWrapper(<Component />);
       },
     });
   },

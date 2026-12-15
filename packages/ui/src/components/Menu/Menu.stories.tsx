@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type { Meta, StoryObj } from '@storybook/react-vite';
+import { TestRouter } from '../../testUtils/TestRouter';
+import preview from '../../../../../.storybook/preview';
 import {
   MenuTrigger,
   SubmenuTrigger,
@@ -35,23 +36,23 @@ import {
   RiDeleteBinLine,
   RiShareBoxLine,
 } from '@remixicon/react';
-import { MemoryRouter } from 'react-router-dom';
+
+import { BUIProvider } from '../../provider';
 import { useEffect, useState } from 'react';
 
-const meta = {
+const meta = preview.meta({
   title: 'Backstage UI/Menu',
   component: MenuTrigger,
   decorators: [
     Story => (
-      <MemoryRouter>
-        <Story />
-      </MemoryRouter>
+      <TestRouter>
+        <BUIProvider>
+          <Story />
+        </BUIProvider>
+      </TestRouter>
     ),
   ],
-} satisfies Meta<typeof MenuTrigger>;
-
-export default meta;
-type Story = StoryObj<typeof meta>;
+});
 
 const options = [
   { label: 'Apple', value: 'apple' },
@@ -65,7 +66,7 @@ const options = [
   { label: 'Honeydew', value: 'honeydew' },
 ];
 
-export const Preview: Story = {
+export const Preview = meta.story({
   args: {
     children: null,
   },
@@ -91,11 +92,11 @@ export const Preview: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const PreviewSubmenu: Story = {
+export const PreviewSubmenu = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger>
@@ -119,11 +120,11 @@ export const PreviewSubmenu: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const PreviewIcons: Story = {
+export const PreviewIcons = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger>
@@ -135,11 +136,11 @@ export const PreviewIcons: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const PreviewSections: Story = {
+export const PreviewSections = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger>
@@ -159,11 +160,11 @@ export const PreviewSections: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const PreviewSeparators: Story = {
+export const PreviewSeparators = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger>
@@ -180,11 +181,11 @@ export const PreviewSeparators: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const PreviewLinks: Story = {
+export const PreviewLinks = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger>
@@ -198,11 +199,29 @@ export const PreviewLinks: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const Opened: Story = {
+export const Opened = meta.story({
+  parameters: { layout: 'fullscreen' },
+  decorators: [
+    Story => (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundImage:
+            'radial-gradient(circle, var(--bui-border-1) 1px, transparent 1px)',
+          backgroundSize: '16px 16px',
+        }}
+      >
+        <Story />
+      </div>
+    ),
+  ],
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -214,11 +233,11 @@ export const Opened: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const WithIcons: Story = {
+export const WithIcons = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -230,11 +249,11 @@ export const WithIcons: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const WithSections: Story = {
+export const WithSections = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -254,11 +273,11 @@ export const WithSections: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const WithSeparators: Story = {
+export const WithSeparators = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -275,11 +294,11 @@ export const WithSeparators: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const WithColors: Story = {
+export const WithColors = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -295,11 +314,11 @@ export const WithColors: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const WithLinks: Story = {
+export const WithLinks = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -313,11 +332,11 @@ export const WithLinks: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const Submenu: Story = {
+export const Submenu = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -341,11 +360,11 @@ export const Submenu: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});
 
-export const Virtualized: Story = {
+export const Virtualized = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => {
     const [pokemon, setPokemon] = useState<
@@ -369,18 +388,18 @@ export const Virtualized: Story = {
         <Menu items={pokemon} virtualized>
           {pokemon.map((p, index) => (
             <MenuItem key={index} id={p.name}>
-              {p.name.charAt(0).toLocaleUpperCase('en-US') + p.name.slice(1)}
+              {p.name.charAt(0).toUpperCase() + p.name.slice(1)}
             </MenuItem>
           ))}
         </Menu>
       </MenuTrigger>
     );
   },
-};
+});
 
-export const VirtualizedMaxHeight: Story = {
+export const VirtualizedMaxHeight = meta.story({
   args: {
-    ...Preview.args,
+    ...Preview.input.args,
   },
   render: () => {
     const [pokemon, setPokemon] = useState<
@@ -404,16 +423,16 @@ export const VirtualizedMaxHeight: Story = {
         <Menu items={pokemon} virtualized maxHeight="300px">
           {pokemon.map((p, index) => (
             <MenuItem key={index} id={p.name}>
-              {p.name.charAt(0).toLocaleUpperCase('en-US') + p.name.slice(1)}
+              {p.name.charAt(0).toUpperCase() + p.name.slice(1)}
             </MenuItem>
           ))}
         </Menu>
       </MenuTrigger>
     );
   },
-};
+});
 
-export const WithScroll: Story = {
+export const WithScroll = meta.story({
   args: {
     children: null,
   },
@@ -446,4 +465,4 @@ export const WithScroll: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});

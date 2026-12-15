@@ -14,128 +14,98 @@
  * limitations under the License.
  */
 
-import { forwardRef, useEffect, useState } from 'react';
+import { forwardRef, useEffect, useState, useRef } from 'react';
 import {
   Input,
   SearchField as AriaSearchField,
   Button,
 } from 'react-aria-components';
-import clsx from 'clsx';
 import { FieldLabel } from '../FieldLabel';
 import { FieldError } from '../FieldError';
 import { RiSearch2Line, RiCloseCircleLine } from '@remixicon/react';
-import { useStyles } from '../../hooks/useStyles';
-import stylesSearchField from './SearchField.module.css';
-import stylesTextField from '../TextField/TextField.module.css';
+import { useDefinition } from '../../hooks/useDefinition';
+import { SearchFieldDefinition } from './definition';
 
 import type { SearchFieldProps } from './types';
 
-/** @public */
+/**
+ * A text input optimized for search queries, with a built-in clear button, optional icon, and support for a collapsible mode.
+ *
+ * @public
+ */
 export const SearchField = forwardRef<HTMLDivElement, SearchFieldProps>(
   (props, ref) => {
+    const { ownProps, restProps, dataAttributes } = useDefinition(
+      SearchFieldDefinition,
+      props,
+    );
     const {
+      classes,
       label,
-      'aria-label': ariaLabel,
-      'aria-labelledby': ariaLabelledBy,
-    } = props;
-
-    const [isCollapsed, setIsCollapsed] = useState(false);
-    const [shouldCollapse, setShouldCollapse] = useState(true);
+      icon,
+      secondaryLabel,
+      placeholder,
+      startCollapsed,
+      description,
+    } = ownProps;
 
     useEffect(() => {
-      if (!label && !ariaLabel && !ariaLabelledBy) {
+      if (!label && !restProps['aria-label'] && !restProps['aria-labelledby']) {
         console.warn(
           'SearchField requires either a visible label, aria-label, or aria-labelledby for accessibility',
         );
       }
-    }, [label, ariaLabel, ariaLabelledBy]);
+    }, [label, restProps['aria-label'], restProps['aria-labelledby']]);
 
-    const { classNames: textFieldClassNames } = useStyles('TextField');
-
-    const {
-      classNames: searchFieldClassNames,
-      dataAttributes,
-      style,
-      cleanedProps,
-    } = useStyles('SearchField', {
-      size: 'small',
-      placeholder: 'Search',
-      startCollapsed: false,
-      ...props,
-    });
-
-    const {
-      className,
-      description,
-      icon,
-      isRequired,
-      secondaryLabel,
-      placeholder,
-      startCollapsed,
-      ...rest
-    } = cleanedProps;
+    const [isFocused, setIsFocused] = useState(false);
+    const inputRef = useRef<HTMLInputElement>(null);
 
     // If a secondary label is provided, use it. Otherwise, use 'Required' if the field is required.
     const secondaryLabelText =
-      secondaryLabel || (isRequired ? 'Required' : null);
+      secondaryLabel || (restProps.isRequired ? 'Required' : null);
 
-    const handleClick = (isFocused: boolean) => {
-      props.onFocusChange?.(isFocused);
-      if (shouldCollapse) {
-        if (isFocused) {
-          setIsCollapsed(true);
-        } else {
-          setIsCollapsed(false);
-        }
-      }
+    const handleFocusChange = (isFocused: boolean) => {
+      restProps.onFocusChange?.(isFocused);
+      setIsFocused(isFocused);
     };
 
-    const handleChange = (value: string) => {
-      props.onChange?.(value);
-      if (value.length > 0) {
-        setShouldCollapse(false);
-      } else {
-        setShouldCollapse(true);
-      }
+    const handleContainerClick = () => {
+      inputRef.current?.focus();
     };
+
+    const hasInputRef = !!inputRef.current;
+    const hasValue = !!inputRef.current?.value;
+
+    const isCollapsed = hasInputRef
+      ? startCollapsed && !hasValue && !isFocused
+      : startCollapsed &&
+        !restProps.value &&
+        !restProps.defaultValue &&
+        !isFocused;
 
     return (
       <AriaSearchField
-        className={clsx(
-          textFieldClassNames.root,
-          searchFieldClassNames.root,
-          stylesTextField[textFieldClassNames.root],
-          stylesSearchField[searchFieldClassNames.root],
-          className,
-        )}
+        className={classes.root}
         {...dataAttributes}
-        aria-label={ariaLabel}
-        aria-labelledby={ariaLabelledBy}
         data-collapsed={isCollapsed}
-        onFocusChange={handleClick}
-        onChange={handleChange}
-        style={style}
-        {...rest}
+        {...restProps}
+        onFocusChange={handleFocusChange}
         ref={ref}
       >
         <FieldLabel
           label={label}
           secondaryLabel={secondaryLabelText}
           description={description}
+          descriptionSlot="description"
         />
         <div
-          className={clsx(
-            textFieldClassNames.inputWrapper,
-            stylesTextField[textFieldClassNames.inputWrapper],
-          )}
+          className={classes.inputWrapper}
           data-size={dataAttributes['data-size']}
+          onClick={handleContainerClick}
         >
           {icon !== false && (
             <div
-              className={clsx(
-                textFieldClassNames.inputIcon,
-                stylesTextField[textFieldClassNames.inputIcon],
-              )}
+              className={classes.inputIcon}
               data-size={dataAttributes['data-size']}
               aria-hidden="true"
             >
@@ -143,18 +113,13 @@ export const SearchField = forwardRef<HTMLDivElement, SearchFieldProps>(
             </div>
           )}
           <Input
-            className={clsx(
-              textFieldClassNames.input,
-              stylesTextField[textFieldClassNames.input],
-            )}
+            ref={inputRef}
+            className={classes.input}
             {...(icon !== false && { 'data-icon': true })}
             placeholder={placeholder}
           />
           <Button
-            className={clsx(
-              searchFieldClassNames.clear,
-              stylesSearchField[searchFieldClassNames.clear],
-            )}
+            className={classes.clear}
             data-size={dataAttributes['data-size']}
           >
             <RiCloseCircleLine />

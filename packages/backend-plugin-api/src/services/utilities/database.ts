@@ -14,8 +14,14 @@
  * limitations under the License.
  */
 
+import { isError } from '@backstage/errors';
+
 /**
  * Tries to deduce whether a thrown error is a database conflict.
+ *
+ * PostgreSQL unique constraint violations are detected by their SQLSTATE code,
+ * since PostgreSQL localizes error messages based on the database
+ * configuration.
  *
  * @public
  * @param e - A thrown error
@@ -23,7 +29,16 @@
  *          known database engine
  */
 export function isDatabaseConflictError(e: unknown) {
-  const message = (e as any)?.message;
+  const code =
+    typeof e === 'object' && e !== null
+      ? (e as { code?: unknown }).code
+      : undefined;
+
+  if (typeof code === 'string' && code === '23505') {
+    return true;
+  }
+
+  const message = isError(e) ? e.message : undefined;
 
   return (
     typeof message === 'string' &&

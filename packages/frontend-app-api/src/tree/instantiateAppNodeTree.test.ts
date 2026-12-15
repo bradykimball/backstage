@@ -17,18 +17,20 @@
 import {
   AppNode,
   Extension,
+  ExtensionDataContainer,
   ExtensionDataRef,
   ExtensionDefinition,
-  ExtensionFactoryMiddleware,
-  ExtensionInput,
   PortableSchema,
-  ResolvedExtensionInput,
+  coreExtensionData,
   createExtension,
   createExtensionBlueprint,
   createExtensionDataRef,
   createExtensionInput,
   createFrontendPlugin,
+  createRouteRef,
 } from '@backstage/frontend-plugin-api';
+import { createElement, isValidElement, type ReactElement } from 'react';
+import { ExtensionFactoryMiddleware } from '../wiring/types';
 import {
   createAppNodeInstance,
   instantiateAppNodeTree,
@@ -41,9 +43,13 @@ import {
   resolveExtensionDefinition,
 } from '../../../frontend-plugin-api/src/wiring/resolveExtensionDefinition';
 // eslint-disable-next-line @backstage/no-relative-monorepo-imports
-import { createSchemaFromZod } from '../../../frontend-plugin-api/src/schema/createSchemaFromZod';
+import { AppNodeProvider } from '../../../frontend-plugin-api/src/components/AppNodeProvider';
+import { LegacyExtensionRouter } from '../routing/LegacyExtensionRouter';
+// eslint-disable-next-line @backstage/no-relative-monorepo-imports
+import { createConfigSchema } from '../../../frontend-plugin-api/src/schema/createPortableSchema';
 import { TestApiRegistry, withLogCollector } from '@backstage/test-utils';
 import { createErrorCollector } from '../wiring/createErrorCollector';
+import { z } from 'zod/v4';
 
 const testApis = TestApiRegistry.from();
 const testDataRef = createExtensionDataRef<string>().with({ id: 'test' });
@@ -142,6 +148,36 @@ function createV1Extension(opts: {
   return ext;
 }
 
+function mirrorInputs(ctx: {
+  inputs: {
+    [name in string]:
+      | undefined
+      | ({ node: AppNode } & ExtensionDataContainer<ExtensionDataRef>)
+      | Array<{ node: AppNode } & ExtensionDataContainer<ExtensionDataRef>>;
+  };
+}) {
+  return [
+    inputMirrorDataRef(
+      Object.fromEntries(
+        Object.entries(ctx.inputs).map(([k, v]) => [
+          k,
+          Array.isArray(v)
+            ? v.map(vi => ({
+                node: vi.node,
+                test: vi.get(testDataRef),
+                other: vi.get(otherDataRef),
+              }))
+            : {
+                node: v?.node,
+                test: v?.get(testDataRef),
+                other: v?.get(otherDataRef),
+              },
+        ]),
+      ),
+    ),
+  ];
+}
+
 describe('instantiateAppNodeTree', () => {
   describe('v1', () => {
     const simpleExtension = createV1Extension({
@@ -152,12 +188,10 @@ describe('instantiateAppNodeTree', () => {
         test: testDataRef,
         other: otherDataRef.optional(),
       },
-      configSchema: createSchemaFromZod(z =>
-        z.object({
-          output: z.string().default('test'),
-          other: z.number().optional(),
-        }),
-      ),
+      configSchema: createConfigSchema({
+        output: z.string().default('test'),
+        other: z.number().optional(),
+      }),
       factory({ config }) {
         return { test: config.output, other: config.other };
       },
@@ -235,6 +269,60 @@ describe('instantiateAppNodeTree', () => {
       instantiateAppNodeTree(tree.root, testApis, collector);
       expect(tree.root.instance).toBeDefined();
       expect(childNode?.instance).toBeDefined();
+    });
+
+    it('should ignore non-matching plugin attachments for internal inputs', () => {
+      const otherPlugin = createFrontendPlugin({ pluginId: 'other' });
+      const tree = resolveAppTree(
+        'root-node',
+        [
+          makeSpec(
+            resolveExtensionDefinition(
+              createExtension({
+                attachTo: { id: 'ignored', input: 'ignored' },
+                inputs: {
+                  test: createExtensionInput([testDataRef], {
+                    singleton: true,
+                    internal: true,
+                  }),
+                },
+                output: [inputMirrorDataRef],
+                factory: mirrorInputs,
+              }),
+              { namespace: 'root-node' },
+            ),
+          ),
+          makeSpec(simpleExtension, {
+            id: 'child-node-app',
+            attachTo: { id: 'root-node', input: 'test' },
+          }),
+          makeSpec(simpleExtension, {
+            id: 'child-node-other',
+            attachTo: { id: 'root-node', input: 'test' },
+            plugin: otherPlugin,
+          }),
+        ],
+        collector,
+      );
+
+      instantiateAppNodeTree(tree.root, testApis, collector);
+
+      expect(tree.root.instance?.getData(inputMirrorDataRef)).toMatchObject({
+        test: { node: { spec: { id: 'child-node-app' } }, test: 'test' },
+      });
+      expect(collector.collectErrors()).toEqual([
+        {
+          code: 'EXTENSION_INPUT_INTERNAL_IGNORED',
+          message:
+            "extension 'child-node-other' from plugin 'other' attached to input 'test' on 'root-node' was ignored, the input is marked as internal and attached extensions must therefore be provided via an override or a module for the 'app' plugin, not the 'other' plugin",
+          context: {
+            node: tree.root,
+            inputName: 'test',
+            extensionId: 'child-node-other',
+            plugin: otherPlugin,
+          },
+        },
+      ]);
     });
 
     it('should not instantiate disabled attachments', () => {
@@ -413,7 +501,7 @@ describe('instantiateAppNodeTree', () => {
           {
             code: 'EXTENSION_CONFIGURATION_INVALID',
             message:
-              "Invalid configuration for extension 'app/test'; caused by Error: Expected number, received string at 'other'",
+              "Invalid configuration for extension 'app/test'; caused by Error: Invalid input: expected number, received string at 'other'",
             context: { node },
           },
         ]);
@@ -767,11 +855,9 @@ describe('instantiateAppNodeTree', () => {
         name: 'test',
         attachTo: { id: 'ignored', input: 'ignored' },
         output: [testDataRef, otherDataRef.optional()],
-        config: {
-          schema: {
-            output: z => z.string().default('test'),
-            other: z => z.number().optional(),
-          },
+        configSchema: {
+          output: z.string().default('test'),
+          other: z.number().optional(),
         },
         factory({ config }) {
           return [
@@ -782,42 +868,6 @@ describe('instantiateAppNodeTree', () => {
       }),
       { namespace: 'app' },
     );
-
-    function mirrorInputs(ctx: {
-      inputs: {
-        [name in string]:
-          | undefined
-          | ResolvedExtensionInput<
-              ExtensionInput<any, { singleton: boolean; optional: boolean }>
-            >
-          | Array<
-              ResolvedExtensionInput<
-                ExtensionInput<any, { singleton: boolean; optional: boolean }>
-              >
-            >;
-      };
-    }) {
-      return [
-        inputMirrorDataRef(
-          Object.fromEntries(
-            Object.entries(ctx.inputs).map(([k, v]) => [
-              k,
-              Array.isArray(v)
-                ? v.map(vi => ({
-                    node: vi.node,
-                    test: vi.get(testDataRef),
-                    other: vi.get(otherDataRef),
-                  }))
-                : {
-                    node: v?.node,
-                    test: v?.get(testDataRef),
-                    other: v?.get(otherDataRef),
-                  },
-            ]),
-          ),
-        ),
-      ];
-    }
 
     it('should instantiate a single node', () => {
       const tree = resolveAppTree(
@@ -1075,7 +1125,7 @@ describe('instantiateAppNodeTree', () => {
           {
             code: 'EXTENSION_CONFIGURATION_INVALID',
             message:
-              "Invalid configuration for extension 'app/test'; caused by Error: Expected number, received string at 'other'",
+              "Invalid configuration for extension 'app/test'; caused by Error: Invalid input: expected number, received string at 'other'",
             context: { node },
           },
         ]);
@@ -1580,42 +1630,432 @@ describe('instantiateAppNodeTree', () => {
         ]);
       });
 
-      it('should refuse to create an instance with multiple inputs that did not provide required data', () => {
-        const node = makeNode(
-          resolveExtensionDefinition(
-            createExtension({
-              name: 'test',
-              attachTo: { id: 'ignored', input: 'ignored' },
-              inputs: {
-                singleton: createExtensionInput([otherDataRef], {
-                  singleton: true,
-                }),
-              },
-              output: [],
-              factory: () => [],
-            }),
-            { namespace: 'app' },
-          ),
+      describe('with attachment failures', () => {
+        const inputCountRef = createExtensionDataRef<number>().with({
+          id: 'input-count',
+        });
+
+        const attachmentWithoutRequiredData = makeInstanceWithId(
+          simpleExtension,
+          undefined,
         );
-        expect(
-          createAppNodeInstance({
-            apis: testApis,
-            attachments: new Map([
-              ['singleton', [makeInstanceWithId(simpleExtension, undefined)]],
-            ]),
-            node,
-            collector,
-          }),
-        ).toBeUndefined();
-        expect(collector.collectErrors()).toEqual([
-          {
-            code: 'EXTENSION_INPUT_DATA_MISSING',
-            message:
-              "extension 'app/test' could not be attached because its output data ('test') does not match what the input 'singleton' requires ('other')",
-            context: { node, inputName: 'singleton' },
-          },
-        ]);
+
+        it('should proceed if input is optional', () => {
+          const node = makeNode(
+            resolveExtensionDefinition(
+              createExtension({
+                name: 'test',
+                attachTo: { id: 'ignored', input: 'ignored' },
+                inputs: {
+                  singleton: createExtensionInput([otherDataRef], {
+                    singleton: true,
+                    optional: true,
+                  }),
+                },
+                output: [inputCountRef],
+                factory: ({ inputs }) => [
+                  inputCountRef(inputs.singleton ? 1 : 0),
+                ],
+              }),
+              { namespace: 'app' },
+            ),
+          );
+          expect(
+            createAppNodeInstance({
+              apis: testApis,
+              attachments: new Map([
+                ['singleton', [attachmentWithoutRequiredData]],
+              ]),
+              node,
+              collector,
+            })?.getData(inputCountRef),
+          ).toBe(0);
+
+          expect(collector.collectErrors()).toEqual([
+            {
+              code: 'EXTENSION_INPUT_DATA_MISSING',
+              message:
+                "extension 'app/test' could not be attached because its output data ('test') does not match what the input 'singleton' requires ('other')",
+              context: {
+                node: attachmentWithoutRequiredData,
+                inputName: 'singleton',
+              },
+            },
+          ]);
+        });
+
+        it('should fail if input is required', () => {
+          const node = makeNode(
+            resolveExtensionDefinition(
+              createExtension({
+                name: 'test',
+                attachTo: { id: 'ignored', input: 'ignored' },
+                inputs: {
+                  singleton: createExtensionInput([otherDataRef], {
+                    singleton: true,
+                  }),
+                },
+                output: [inputCountRef],
+                factory: ({ inputs }) => [
+                  inputCountRef(inputs.singleton ? 1 : 0),
+                ],
+              }),
+              { namespace: 'app' },
+            ),
+          );
+
+          expect(
+            createAppNodeInstance({
+              apis: testApis,
+              attachments: new Map([
+                ['singleton', [attachmentWithoutRequiredData]],
+              ]),
+              node,
+              collector,
+            })?.getData(inputCountRef),
+          ).toBeUndefined();
+
+          expect(collector.collectErrors()).toEqual([
+            {
+              code: 'EXTENSION_ATTACHMENT_MISSING',
+              message:
+                "input 'singleton' is required but it failed to be instantiated",
+              context: { inputName: 'singleton', node },
+            },
+            {
+              code: 'EXTENSION_INPUT_DATA_MISSING',
+              message:
+                "extension 'app/test' could not be attached because its output data ('test') does not match what the input 'singleton' requires ('other')",
+              context: {
+                node: attachmentWithoutRequiredData,
+                inputName: 'singleton',
+              },
+            },
+          ]);
+        });
+
+        it('should filter out failed attachments for non-singleton inputs', () => {
+          const node = makeNode(
+            resolveExtensionDefinition(
+              createExtension({
+                name: 'test',
+                attachTo: { id: 'ignored', input: 'ignored' },
+                inputs: {
+                  children: createExtensionInput([otherDataRef]),
+                },
+                output: [inputCountRef],
+                factory: ({ inputs }) => [
+                  inputCountRef(inputs.children.length),
+                ],
+              }),
+              { namespace: 'app' },
+            ),
+          );
+          expect(
+            createAppNodeInstance({
+              apis: testApis,
+              attachments: new Map([
+                [
+                  'children',
+                  [
+                    attachmentWithoutRequiredData,
+                    makeInstanceWithId(simpleExtension, {
+                      other: 42,
+                    }),
+                  ],
+                ],
+              ]),
+              node,
+              collector,
+            })?.getData(inputCountRef),
+          ).toBe(1);
+
+          expect(collector.collectErrors()).toEqual([
+            {
+              code: 'EXTENSION_INPUT_DATA_MISSING',
+              message:
+                "extension 'app/test' could not be attached because its output data ('test') does not match what the input 'children' requires ('other')",
+              context: {
+                node: attachmentWithoutRequiredData,
+                inputName: 'children',
+              },
+            },
+          ]);
+        });
       });
+    });
+  });
+
+  describe('routing compatibility seam', () => {
+    const originalElement = createElement('main', null, 'legacy content');
+
+    /** The seam wraps route-bearing react elements for scoped routing. */
+    function expectRoutingWrapper(element: unknown, node: AppNode) {
+      expect(isValidElement(element)).toBe(true);
+      const wrapper = element as React.ReactElement<{
+        node: AppNode;
+        children: React.ReactElement<{ node: AppNode; children: unknown }>;
+      }>;
+      expect(wrapper.type).toBe(AppNodeProvider);
+      expect(wrapper.props.node).toBe(node);
+      expect(wrapper.props.children.type).toBe(LegacyExtensionRouter);
+      expect(wrapper.props.children.props.node).toBe(node);
+      expect(wrapper.props.children.props.children).toBe(originalElement);
+    }
+
+    it('should wrap route-bearing v1 named outputs, preserving routePath and routeRef identity', () => {
+      const routeRef = createRouteRef({ params: ['team'] });
+      const node = makeNode(
+        createV1Extension({
+          namespace: 'legacy-page',
+          attachTo: { id: 'app/routes', input: 'routes' },
+          output: {
+            routePath: coreExtensionData.routePath,
+            routeRef: coreExtensionData.routeRef,
+            reactElement: coreExtensionData.reactElement,
+          },
+          factory: () => ({
+            routePath: '/legacy/:team',
+            routeRef,
+            reactElement: originalElement,
+          }),
+        }),
+      );
+      const instance = createAppNodeInstance({
+        apis: testApis,
+        node,
+        attachments: new Map(),
+        collector,
+      })!;
+
+      expect(Array.from(instance.getDataRefs())).toEqual([
+        coreExtensionData.routePath,
+        coreExtensionData.routeRef,
+        coreExtensionData.reactElement,
+      ]);
+      expect(instance.getData(coreExtensionData.routePath)).toBe(
+        '/legacy/:team',
+      );
+      // The routeRef instance emitted by the factory is registered as-is.
+      expect(instance.getData(coreExtensionData.routeRef)).toBe(routeRef);
+      expectRoutingWrapper(
+        instance.getData(coreExtensionData.reactElement),
+        node,
+      );
+    });
+
+    it('should wrap route-bearing outputs introduced by extension factory middleware', () => {
+      const node = makeNode(
+        resolveExtensionDefinition(
+          createExtension({
+            name: 'middleware-scoped',
+            attachTo: { id: 'app/routes', input: 'routes' },
+            output: [
+              coreExtensionData.routePath,
+              coreExtensionData.reactElement.optional(),
+              testDataRef,
+            ],
+            factory: () => [
+              testDataRef('kept'),
+              coreExtensionData.routePath('/original'),
+            ],
+          }),
+          { namespace: 'app' },
+        ),
+      );
+      const instance = createAppNodeInstance({
+        apis: testApis,
+        node,
+        attachments: new Map(),
+        collector,
+        *extensionFactoryMiddleware(originalFactory) {
+          // Replace the route-bearing outputs, keep everything else.
+          yield* [...originalFactory()].filter(
+            value => value.id !== coreExtensionData.routePath.id,
+          );
+          yield coreExtensionData.routePath('/replaced');
+          yield coreExtensionData.reactElement(originalElement);
+        },
+      })!;
+
+      expect(instance.getData(coreExtensionData.routePath)).toBe('/replaced');
+      expect(instance.getData(testDataRef)).toBe('kept');
+      expect(Array.from(instance.getDataRefs()).map(ref => ref.id)).toEqual([
+        'core.routing.path',
+        'core.reactElement',
+        'test',
+      ]);
+      expectRoutingWrapper(
+        instance.getData(coreExtensionData.reactElement),
+        node,
+      );
+    });
+
+    it('should instantiate a route-bearing extension whose optional react element is omitted', () => {
+      const node = makeNode(
+        resolveExtensionDefinition(
+          createExtension({
+            name: 'ghost-route',
+            attachTo: { id: 'app/routes', input: 'routes' },
+            output: [
+              coreExtensionData.routePath,
+              coreExtensionData.reactElement.optional(),
+            ],
+            factory: () => [coreExtensionData.routePath('/ghost')],
+          }),
+          { namespace: 'app' },
+        ),
+      );
+      const instance = createAppNodeInstance({
+        apis: testApis,
+        node,
+        attachments: new Map(),
+        collector,
+      })!;
+
+      // The route mount is kept, and the seam leaves the declared outputs
+      // alone when there is no react element to wrap.
+      expect(Array.from(instance.getDataRefs())).toEqual([
+        coreExtensionData.routePath,
+      ]);
+      expect(instance.getData(coreExtensionData.routePath)).toBe('/ghost');
+      expect(instance.getData(coreExtensionData.reactElement)).toBeUndefined();
+    });
+
+    it('should instantiate a route-bearing extension with a null react element', () => {
+      const node = makeNode(
+        resolveExtensionDefinition(
+          createExtension({
+            name: 'null-route',
+            attachTo: { id: 'app/routes', input: 'routes' },
+            output: [
+              coreExtensionData.routePath,
+              coreExtensionData.reactElement,
+            ],
+            factory: () => [
+              coreExtensionData.routePath('/null-mount'),
+              // The runtime accepts a null element; the ref type does not.
+              coreExtensionData.reactElement(null as unknown as ReactElement),
+            ],
+          }),
+          { namespace: 'app' },
+        ),
+      );
+      const instance = createAppNodeInstance({
+        apis: testApis,
+        node,
+        attachments: new Map(),
+        collector,
+      })!;
+
+      expect(Array.from(instance.getDataRefs())).toEqual([
+        coreExtensionData.routePath,
+        coreExtensionData.reactElement,
+      ]);
+      expect(instance.getData(coreExtensionData.routePath)).toBe('/null-mount');
+      // A null element is still a present output, so the mount is wrapped
+      // like any other; it simply renders no content.
+      const element = instance.getData(coreExtensionData.reactElement);
+      expect(isValidElement(element)).toBe(true);
+      expect((element as React.ReactElement).type).toBe(AppNodeProvider);
+      expect(
+        (
+          (element as React.ReactElement<{ children: React.ReactElement }>)
+            .props.children as React.ReactElement
+        ).props.children,
+      ).toBeNull();
+    });
+  });
+
+  describe('if predicate', () => {
+    function makeNodeWithEnabled(
+      enabled: AppNodeSpec['if'],
+      disabled = false,
+    ): AppNode {
+      const ext = resolveExtensionDefinition(
+        createExtension({
+          attachTo: { id: 'ignored', input: 'ignored' },
+          output: [testDataRef],
+          factory: () => [testDataRef('value')],
+        }),
+        { namespace: 'test-ext' },
+      );
+      return {
+        spec: {
+          id: ext.id,
+          attachTo: ext.attachTo,
+          disabled,
+          if: enabled,
+          extension: ext as Extension<unknown, unknown>,
+          plugin: createFrontendPlugin({ pluginId: 'app' }),
+        },
+        edges: { attachments: new Map() },
+      };
+    }
+
+    it('should skip a node when the predicate is not satisfied', () => {
+      const node = makeNodeWithEnabled({
+        featureFlags: { $contains: 'the-flag' },
+      });
+      const tree = resolveAppTree('test-ext', [node.spec], collector);
+      instantiateAppNodeTree(tree.root, testApis, collector, undefined, {
+        featureFlags: [],
+      });
+      expect(tree.root.instance).toBeUndefined();
+    });
+
+    it('should instantiate a node when the predicate is satisfied', () => {
+      const node = makeNodeWithEnabled({
+        featureFlags: { $contains: 'the-flag' },
+      });
+      const tree = resolveAppTree('test-ext', [node.spec], collector);
+      instantiateAppNodeTree(tree.root, testApis, collector, undefined, {
+        featureFlags: ['the-flag'],
+      });
+      expect(tree.root.instance).toBeDefined();
+      expect(tree.root.instance?.getData(testDataRef)).toBe('value');
+    });
+
+    it('should support $all operator across multiple flags', () => {
+      const node = makeNodeWithEnabled({
+        $all: [
+          { featureFlags: { $contains: 'flag-a' } },
+          { featureFlags: { $contains: 'flag-b' } },
+        ],
+      });
+      const tree = resolveAppTree('test-ext', [node.spec], collector);
+
+      // Only one flag active — should not instantiate
+      instantiateAppNodeTree(tree.root, testApis, collector, undefined, {
+        featureFlags: ['flag-a'],
+      });
+      expect(tree.root.instance).toBeUndefined();
+
+      // Both flags active — should instantiate
+      const tree2 = resolveAppTree('test-ext', [node.spec], collector);
+      instantiateAppNodeTree(tree2.root, testApis, collector, undefined, {
+        featureFlags: ['flag-a', 'flag-b'],
+      });
+      expect(tree2.root.instance).toBeDefined();
+    });
+
+    it('should instantiate nodes without an enabled field regardless of predicateContext', () => {
+      const node = makeNodeWithEnabled(undefined);
+      const tree = resolveAppTree('test-ext', [node.spec], collector);
+      instantiateAppNodeTree(tree.root, testApis, collector, undefined, {
+        featureFlags: [],
+      });
+      expect(tree.root.instance).toBeDefined();
+    });
+
+    it('should instantiate nodes with enabled predicate when predicateContext is not provided', () => {
+      const node = makeNodeWithEnabled({
+        featureFlags: { $contains: 'the-flag' },
+      });
+      const tree = resolveAppTree('test-ext', [node.spec], collector);
+      // No predicateContext passed — predicate evaluation is skipped
+      instantiateAppNodeTree(tree.root, testApis, collector);
+      expect(tree.root.instance).toBeDefined();
     });
   });
 });

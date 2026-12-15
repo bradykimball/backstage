@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 import {
-  humanizeEntityRef,
+  defaultEntityPresentation,
   EntityRefLink,
   EntityRefLinks,
+  type EntityPresentationApi,
 } from '@backstage/plugin-catalog-react';
 import Chip from '@material-ui/core/Chip';
 import { CatalogTableRow } from './types';
@@ -31,14 +32,17 @@ import { EntityTableColumnTitle } from '@backstage/plugin-catalog-react/alpha';
 export const columnFactories = Object.freeze({
   createNameColumn(options?: {
     defaultKind?: string;
+    entityPresentationApi?: EntityPresentationApi;
   }): TableColumn<CatalogTableRow> {
     function formatContent(entity: Entity): string {
-      return (
-        entity.metadata?.title ||
-        humanizeEntityRef(entity, {
+      if (options?.entityPresentationApi) {
+        return options.entityPresentationApi.forEntity(entity, {
           defaultKind: options?.defaultKind,
-        })
-      );
+        }).snapshot.primaryTitle;
+      }
+      return defaultEntityPresentation(entity, {
+        defaultKind: options?.defaultKind,
+      }).primaryTitle;
     }
 
     return {
@@ -71,8 +75,8 @@ export const columnFactories = Object.freeze({
           ref => ref.name,
         ); // Extract system names from entityRefs
 
-        const searchText = systemNames.join(', ').toLocaleUpperCase('en-US');
-        return searchText.includes(query.toLocaleUpperCase('en-US'));
+        const searchText = systemNames.join(', ').toUpperCase();
+        return searchText.includes(query.toUpperCase());
       },
       render: ({ resolved }) => (
         <EntityRefLinks
@@ -108,10 +112,7 @@ export const columnFactories = Object.freeze({
         } else if (row.entity?.spec?.target) {
           targets = [row.entity?.spec?.target];
         }
-        return targets
-          .join(', ')
-          .toLocaleUpperCase('en-US')
-          .includes(query.toLocaleUpperCase('en-US'));
+        return targets.join(', ').toUpperCase().includes(query.toUpperCase());
       },
       render: ({ entity }) => (
         <>
@@ -174,7 +175,7 @@ export const columnFactories = Object.freeze({
                 label={t}
                 size="small"
                 variant="outlined"
-                style={{ marginBottom: '0px' }}
+                style={{ margin: '2px' }}
               />
             ))}
         </>

@@ -15,14 +15,13 @@
  */
 
 export { coreExtensionData } from './coreExtensionData';
+export { createExtension } from './createExtension';
 export {
-  createExtension,
   type ExtensionDefinition,
+  type ExtensionDefinitionAttachTo,
   type ExtensionDefinitionParameters,
-  type ExtensionAttachToSpec,
   type CreateExtensionOptions,
-  type ResolvedExtensionInput,
-  type ResolvedExtensionInputs,
+  type OverridableExtensionDefinition,
 } from './createExtension';
 export {
   createExtensionInput,
@@ -30,17 +29,15 @@ export {
 } from './createExtensionInput';
 export {
   createExtensionDataRef,
-  type AnyExtensionDataRef,
   type ExtensionDataRef,
-  type ExtensionDataRefToValue,
   type ExtensionDataValue,
   type ConfigurableExtensionDataRef,
 } from './createExtensionDataRef';
 export {
   createFrontendPlugin,
+  type CreateFrontendPluginOptions,
   type FrontendPlugin,
   type OverridableFrontendPlugin,
-  type PluginOptions,
   type FrontendPluginInfo,
   type FrontendPluginInfoOptions,
 } from './createFrontendPlugin';
@@ -58,7 +55,6 @@ export { type Extension } from './resolveExtensionDefinition';
 export {
   type ExtensionDataContainer,
   type FeatureFlagConfig,
-  type ExtensionFactoryMiddleware,
   type FrontendFeature,
 } from './types';
 export {

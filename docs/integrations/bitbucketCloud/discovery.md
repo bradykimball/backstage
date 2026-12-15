@@ -39,9 +39,9 @@ package.
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-bitbucket-cloud
 ```
 
-### Installation with New Backend System
+Then add the following to your backend:
 
-```ts
+```ts title="packages/backend/src/index.ts"
 // optional if you want HTTP endpoints to receive external events
 // backend.add(import('@backstage/plugin-events-backend'));
 // optional if you want to use AWS SQS instead of HTTP endpoints to receive external events
@@ -54,6 +54,8 @@ You need to decide how you want to receive events from external sources like
 
 - [via HTTP endpoint](https://github.com/backstage/backstage/tree/master/plugins/events-backend/README.md)
 - [via an AWS SQS queue](https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-aws-sqs/README.md)
+- [via Google Pub/Sub](https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-google-pubsub/README.md)
+- [via a Kafka topic](https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-kafka/README.md)
 
 Further documentation:
 
@@ -61,62 +63,36 @@ Further documentation:
 - <https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-aws-sqs/README.md>
 - <https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-bitbucket-cloud/README.md>
 
-### Installation with Legacy Backend System
-
-Please follow the installation instructions at
-
-- <https://github.com/backstage/backstage/tree/master/plugins/events-backend/README.md>
-- <https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-bitbucket-cloud/README.md>
-
-Additionally, you need to decide how you want to receive events from external sources like
-
-- [via HTTP endpoint](https://github.com/backstage/backstage/tree/master/plugins/events-backend/README.md)
-- [via an AWS SQS queue](https://github.com/backstage/backstage/tree/master/plugins/events-backend-module-aws-sqs/README.md)
-
-Set up your provider
-
-```ts title="packages/backend/src/plugins/catalog.ts"
-import { CatalogBuilder } from '@backstage/plugin-catalog-backend';
-/* highlight-add-start */
-import { BitbucketCloudEntityProvider } from '@backstage/plugin-catalog-backend-module-bitbucket-cloud';
-/* highlight-add-end */
-
-import { ScaffolderEntitiesProcessor } from '@backstage/plugin-scaffolder-backend';
-import { Router } from 'express';
-import { PluginEnvironment } from '../types';
-
-export default async function createPlugin(
-  env: PluginEnvironment,
-): Promise<Router> {
-  const builder = await CatalogBuilder.create(env);
-  /* highlight-add-start */
-  const bitbucketCloudProvider = BitbucketCloudEntityProvider.fromConfig(
-    env.config,
-    {
-      auth: env.auth,
-      catalogApi: new CatalogClient({ discoveryApi: env.discovery }),
-      events: env.events,
-      logger: env.logger,
-      scheduler: env.scheduler,
-    },
-  );
-  builder.addEntityProvider(bitbucketCloudProvider);
-  /* highlight-add-end */
-  const { processingEngine, router } = await builder.build();
-  await processingEngine.start();
-  return router;
-}
-```
-
-**Attention:**
-`catalogApi` and `tokenManager` are required at this variant
-compared to the one without events support.
-
 ## Configuration
 
 To use the entity provider, you'll need a [Bitbucket Cloud integration set up](locations.md).
-Very likely a `username` and `appPassword` will be required
-(you are restricted to public repositories and a very low rate limit otherwise).
+
+The entity provider uses the
+[workspace code search API](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-workspaces/#api-workspaces-workspace-codesearch-post)
+of Bitbucket Cloud when the integration credential can call it. That API needs
+a credential that identifies a user, for example a `username` (your Atlassian
+account email) and an API `token` with the scopes `read:repository:bitbucket`
+and `read:workspace:bitbucket`. An API token is the faster choice for a large
+workspace, because one search covers the workspace.
+
+Bitbucket Cloud answers `403` for credentials that do not identify a user.
+That includes an OAuth consumer (`clientId` and `clientSecret`), an app
+password, and an API key. An API token without the `read:workspace:bitbucket`
+scope also answers `403`. Adding that scope restores workspace code search.
+It answers `404` when code search is not enabled for the workspace. Discovery
+then lists the matching repositories and checks the catalog path with the
+source API, which accepts the same credentials as the rest of the integration.
+An absolute catalog path such as `/catalog-info.yaml` is one request per
+repository. A wildcard path walks from the longest directory prefix with no
+`*` or `?`. For example, `/services/*/catalog-info.yaml` lists `services` and
+skips unrelated directories. A relative path, and an absolute path with a
+wildcard in the first segment such as `/catalog-*.yaml`, still walks from the
+repository root. Relative and wildcard `catalogPath` values are expensive in
+source API fallback mode on a large workspace: each repository is walked
+separately, so thousands of repositories can make discovery slow or receive
+`429` responses. Prefer an absolute catalog path, or an API token that
+includes `read:workspace:bitbucket`, when the workspace is large. A prefix
+that is missing, or a file at that prefix, adds no locations.
 
 Additionally, you need to configure your entity provider instance(s):
 
@@ -137,7 +113,7 @@ catalog:
         workspace: workspace-name
 ```
 
-:::note Note
+:::note
 
 It is possible but certainly not recommended to skip the provider ID level.
 
@@ -149,8 +125,8 @@ It is possible but certainly not recommended to skip the provider ID level.
   Default: `/catalog-info.yaml`.
   Path where to look for `catalog-info.yaml` files.
   When started with `/`, it is an absolute path from the repo root.
-  It supports values as allowed by the `path` filter/modifier
-  [at Bitbucket Cloud's code search](https://confluence.atlassian.com/bitbucket/code-search-in-bitbucket-873876782.html#Search-Pathmodifier).
+  Otherwise, it matches the file at the repo root and in any folder.
+  In the path, `*` matches any characters, including `/`, and `?` matches one character.
 - **`filters`** _(optional)_:
   - **`projectKey`** _(optional)_:
     Regular expression used to filter results based on the project key.

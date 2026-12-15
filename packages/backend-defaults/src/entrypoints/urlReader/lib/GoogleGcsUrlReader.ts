@@ -17,22 +17,26 @@
 import * as GoogleCloud from '@google-cloud/storage';
 import {
   UrlReaderService,
+  UrlReaderServiceReadTreeOptions,
   UrlReaderServiceReadTreeResponse,
   UrlReaderServiceReadUrlOptions,
   UrlReaderServiceReadUrlResponse,
   UrlReaderServiceSearchOptions,
   UrlReaderServiceSearchResponse,
 } from '@backstage/backend-plugin-api';
-import { ReaderFactory } from './types';
+import { ReaderFactory, ReadTreeResponseFactory } from './types';
 import getRawBody from 'raw-body';
 import {
   GoogleGcsIntegrationConfig,
   readGoogleGcsIntegrationConfig,
 } from '@backstage/integration';
-import { Readable } from 'stream';
+
+import { Readable } from 'node:stream';
 import { ReadUrlResponseFactory } from './ReadUrlResponseFactory';
 import packageinfo from '../../../../package.json';
-import { assertError } from '@backstage/errors';
+import { toError } from '@backstage/errors';
+import { relative } from 'node:path/posix';
+import { hasDotPathSegments } from './util';
 
 const GOOGLE_GCS_HOST = 'storage.cloud.google.com';
 
@@ -59,7 +63,7 @@ const parseURL = (
  * @public
  */
 export class GoogleGcsUrlReader implements UrlReaderService {
-  static factory: ReaderFactory = ({ config, logger }) => {
+  static factory: ReaderFactory = ({ config, logger, treeResponseFactory }) => {
     if (!config.has('integrations.googleGcs')) {
       return [];
     }
@@ -83,20 +87,29 @@ export class GoogleGcsUrlReader implements UrlReaderService {
         userAgent: `backstage/backend-defaults.GoogleGcsUrlReader/${packageinfo.version}`,
       });
     }
-    const reader = new GoogleGcsUrlReader(gcsConfig, storage);
+    const reader = new GoogleGcsUrlReader(gcsConfig, storage, {
+      treeResponseFactory,
+    });
     const predicate = (url: URL) => url.host === GOOGLE_GCS_HOST;
     return [{ reader, predicate }];
   };
 
   private readonly integration: GoogleGcsIntegrationConfig;
   private readonly storage: GoogleCloud.Storage;
+  private readonly deps: {
+    treeResponseFactory: ReadTreeResponseFactory;
+  };
 
   constructor(
     integration: GoogleGcsIntegrationConfig,
     storage: GoogleCloud.Storage,
+    deps: {
+      treeResponseFactory: ReadTreeResponseFactory;
+    },
   ) {
     this.integration = integration;
     this.storage = storage;
+    this.deps = deps;
   }
 
   private readStreamFromUrl(url: string): Readable {
@@ -121,8 +134,34 @@ export class GoogleGcsUrlReader implements UrlReaderService {
     return ReadUrlResponseFactory.fromReadable(stream);
   }
 
-  async readTree(): Promise<UrlReaderServiceReadTreeResponse> {
-    throw new Error('GcsUrlReader does not implement readTree');
+  async readTree(
+    url: string,
+    _options?: UrlReaderServiceReadTreeOptions,
+  ): Promise<UrlReaderServiceReadTreeResponse> {
+    const { bucket, key } = parseURL(url);
+
+    if (key.match(/[*?]/)) {
+      throw new Error(
+        'GcsUrlReader readTree does not support glob patterns, use search instead',
+      );
+    }
+
+    const [files] = await this.storage.bucket(bucket).getFiles({
+      autoPaginate: true,
+      prefix: key,
+    });
+
+    const responses = files
+      .filter(file => !hasDotPathSegments(file.name))
+      .map(file => ({
+        data: file.createReadStream(),
+        path: relative(key, file.name),
+        lastModifiedAt: file.metadata.updated
+          ? new Date(file.metadata.updated as string)
+          : undefined,
+      }));
+
+    return this.deps.treeResponseFactory.fromReadableArray(responses);
   }
 
   async search(
@@ -146,8 +185,8 @@ export class GoogleGcsUrlReader implements UrlReaderService {
           ],
           etag: data.etag ?? '',
         };
-      } catch (error) {
-        assertError(error);
+      } catch (e) {
+        const error = toError(e);
         if (error.name === 'NotFoundError') {
           return {
             files: [],

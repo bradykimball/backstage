@@ -81,7 +81,7 @@ describe('convertLegacyApp', () => {
 
     expect(
       collected.map((p: any /* TODO */) => ({
-        id: p.id,
+        id: p.pluginId,
         extensions: p.extensions.map((e: any) => ({
           id: e.id,
           attachTo: e.attachTo,
@@ -124,7 +124,7 @@ describe('convertLegacyApp', () => {
         ],
       },
       {
-        id: undefined,
+        id: 'app',
         extensions: [
           {
             id: 'app/layout',
@@ -152,7 +152,7 @@ describe('convertLegacyApp', () => {
 
     expect(
       collected.map((p: any /* TODO */) => ({
-        id: p.id,
+        id: p.pluginId,
         extensions: p.extensions.map((e: any) => ({
           id: e.id,
           attachTo: e.attachTo,
@@ -262,13 +262,16 @@ describe('convertLegacyApp', () => {
       ],
     });
 
+    // Increase timeout for async rendering of complex catalog entity pages
+    const findOptions = { timeout: 5000 };
+
     // Overview
     const renderOverviewTest = await renderTestApp({
       features: [catalogOverride, ...converted],
       initialRouteEntries: ['/catalog/default/test/x'],
     });
     await expect(
-      renderOverviewTest.findByText('overview content'),
+      renderOverviewTest.findByText('overview content', {}, findOptions),
     ).resolves.toBeInTheDocument();
     renderOverviewTest.unmount();
 
@@ -277,7 +280,7 @@ describe('convertLegacyApp', () => {
       initialRouteEntries: ['/catalog/default/other/x'],
     });
     await expect(
-      renderOverviewOther.findByText('other overview content'),
+      renderOverviewOther.findByText('other overview content', {}, findOptions),
     ).resolves.toBeInTheDocument();
     renderOverviewOther.unmount();
 
@@ -287,7 +290,7 @@ describe('convertLegacyApp', () => {
       initialRouteEntries: ['/catalog/default/test/x/foo'],
     });
     await expect(
-      renderFooTest.findByText('foo content'),
+      renderFooTest.findByText('foo content', {}, findOptions),
     ).resolves.toBeInTheDocument();
     renderFooTest.unmount();
 
@@ -296,7 +299,7 @@ describe('convertLegacyApp', () => {
       initialRouteEntries: ['/catalog/default/other/x/foo'],
     });
     await expect(
-      renderFooOther.findByText('other foo content'),
+      renderFooOther.findByText('other foo content', {}, findOptions),
     ).resolves.toBeInTheDocument();
     renderFooOther.unmount();
 
@@ -306,7 +309,7 @@ describe('convertLegacyApp', () => {
       initialRouteEntries: ['/catalog/default/test/x/bar'],
     });
     await expect(
-      renderBarTest.findByText('bar content'),
+      renderBarTest.findByText('bar content', {}, findOptions),
     ).resolves.toBeInTheDocument();
     renderBarTest.unmount();
 
@@ -314,9 +317,10 @@ describe('convertLegacyApp', () => {
       features: [catalogOverride, ...converted],
       initialRouteEntries: ['/catalog/default/other/x/bar'],
     });
+    // /bar does not exist on the "other" entity layout, expect the not-found page.
     await expect(
-      renderBarOther.findByText('other overview content'),
-    ).resolves.toBeInTheDocument(); // /bar does not exist, fall back to rendering overview
+      renderBarOther.findByTestId('error', {}, findOptions),
+    ).resolves.toBeInTheDocument();
     renderBarOther.unmount();
   });
 });

@@ -29,8 +29,8 @@ import {
   locationSpecToLocationEntity,
 } from '@backstage/plugin-catalog-node';
 import { EventsService } from '@backstage/plugin-events-node';
-import { WebhookProjectSchema, WebhookPushEventSchema } from '@gitbeaker/rest';
-import * as uuid from 'uuid';
+import type { WebhookPushEventSchema } from '@gitbeaker/rest';
+import { randomUUID } from 'node:crypto';
 import {
   GitLabClient,
   GitLabGroup,
@@ -40,7 +40,7 @@ import {
   readGitlabConfigs,
 } from '../lib';
 
-import * as path from 'path';
+import * as path from 'node:path';
 
 const TOPIC_REPO_PUSH = 'gitlab.push';
 
@@ -135,7 +135,7 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
     this.scheduleFn = this.createScheduleFn(options.taskRunner);
     this.events = options.events;
     this.gitLabClient = new GitLabClient({
-      config: this.integration.config,
+      integration: this.integration,
       logger: this.logger,
     });
   }
@@ -180,7 +180,7 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
           const logger = this.logger.child({
             class: GitlabDiscoveryEntityProvider.prototype.constructor.name,
             taskId,
-            taskInstanceId: uuid.v4(),
+            taskInstanceId: randomUUID(),
           });
 
           try {
@@ -208,7 +208,15 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
       );
     }
 
-    const locations = await this.getEntities();
+    this.logger.info(
+      `Refreshing Gitlab entity discovery using ${
+        this.config.useSearch ? 'search' : 'discovery'
+      } mode`,
+    );
+
+    const locations = this.config.useSearch
+      ? await this.searchEntities()
+      : await this.getEntities();
 
     await this.connection.applyMutation({
       type: 'full',
@@ -219,6 +227,56 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
     });
 
     logger.info(`Processed ${locations.length} locations`);
+  }
+
+  /**
+   * Determine the location on GitLab to be ingested.
+   * Uses GitLab's search API to find projects matching provided configuration.
+   *
+   * @returns A list of location to be ingested
+   */
+  private async searchEntities() {
+    const locations: LocationSpec[] = [];
+    let foundProjects = 0;
+
+    this.logger.info(`Using gitlab search API to lookup projects`);
+
+    const foundFiles = paginated(
+      options => this.gitLabClient.listFiles(options),
+      {
+        group: this.config.group,
+        search: `filename:${this.config.catalogFile}`,
+        page: 1,
+        per_page: 50,
+      },
+    );
+
+    for await (const foundFile of foundFiles) {
+      const project = await this.gitLabClient.getProjectById(
+        foundFile.project_id,
+      );
+      foundProjects++;
+
+      if (
+        project &&
+        this.isProjectCompliant(project) &&
+        this.isGroupCompliant(project.path_with_namespace)
+      ) {
+        locations.push(
+          this.createLocationSpecFromParams(
+            project.web_url,
+            foundFile.ref,
+            foundFile.path,
+          ),
+        );
+      }
+    }
+
+    this.logger.info(
+      `Processed ${locations.length} from ${foundProjects} found projects on API.`,
+    );
+
+    return locations;
   }
 
   /**
@@ -325,7 +383,7 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
         per_page: 50,
         ...(!this.config.includeArchivedRepos && { archived: false }),
         ...(this.config.membership && { membership: true }),
-        ...(this.config.topics && { topics: this.config.topics }),
+        ...(this.config.topics && { topic: this.config.topics }),
         // Only use simple=true when we don't need to skip forked repos.
         // The simple=true parameter reduces response size by returning fewer fields,
         // but it excludes the 'forked_from_project' field which is required for fork detection.
@@ -345,17 +403,29 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
     return res;
   }
 
+  private createLocationSpecFromParams(
+    projectURL: string,
+    branch: string,
+    catalogFile: string,
+  ): LocationSpec {
+    return {
+      type: 'url',
+      target: `${projectURL}/-/blob/${branch}/${catalogFile}`,
+      presence: 'optional',
+    };
+  }
+
   private createLocationSpec(project: GitLabProject): LocationSpec {
     const project_branch =
       this.config.branch ??
       project.default_branch ??
       this.config.fallbackBranch;
 
-    return {
-      type: 'url',
-      target: `${project.web_url}/-/blob/${project_branch}/${this.config.catalogFile}`,
-      presence: 'optional',
-    };
+    return this.createLocationSpecFromParams(
+      project.web_url,
+      project_branch,
+      this.config.catalogFile,
+    );
   }
 
   /**
@@ -388,6 +458,22 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
       return;
     }
 
+    // The event payload is untrusted input. The project record fetched above is
+    // the authoritative source for branch and location targets, so that a
+    // forged event can only ever affect the project it claims, never retarget
+    // the catalog at another location.
+    const targetBranch =
+      this.config.branch ??
+      project.default_branch ??
+      this.config.fallbackBranch;
+
+    if (targetBranch && event.ref !== `refs/heads/${targetBranch}`) {
+      this.logger.debug(
+        `Skipping push event for ${event.project.path_with_namespace} targeting ${event.ref}`,
+      );
+      return;
+    }
+
     // Get array of added, removed or modified files from the push event
     const added = this.getFilesMatchingConfig(
       event,
@@ -406,13 +492,10 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
     );
 
     // Modified files will be scheduled to a refresh
-    const addedEntities = this.createLocationSpecCommitedFiles(
-      event.project,
-      added,
-    );
+    const addedEntities = this.createLocationSpecCommittedFiles(project, added);
 
-    const removedEntities = this.createLocationSpecCommitedFiles(
-      event.project,
+    const removedEntities = this.createLocationSpecCommittedFiles(
+      project,
       removed,
     );
 
@@ -429,28 +512,23 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
     }
 
     if (modified.length > 0) {
-      const projectBranch =
-        this.config.branch ??
-        event.project.default_branch ??
-        this.config.fallbackBranch;
-
       // scheduling a refresh to both tree and blob (https://git-scm.com/book/en/v2/Git-Internals-Git-Objects)
       await this.connection.refresh({
         keys: [
           ...modified.map(
             filePath =>
-              `url:${event.project.web_url}/-/tree/${projectBranch}/${filePath}`,
+              `url:${project.web_url}/-/tree/${targetBranch}/${filePath}`,
           ),
           ...modified.map(
             filePath =>
-              `url:${event.project.web_url}/-/blob/${projectBranch}/${filePath}`,
+              `url:${project.web_url}/-/blob/${targetBranch}/${filePath}`,
           ),
         ],
       });
     }
 
     this.logger.info(
-      `Processed GitLab push event from ${event.project.web_url}: added ${added.length} - removed ${removed.length} - modified ${modified.length}`,
+      `Processed GitLab push event from ${project.web_url}: added ${added.length} - removed ${removed.length} - modified ${modified.length}`,
     );
   }
 
@@ -473,7 +551,8 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
 
     const matchingFiles = event.commits.flatMap((element: any) =>
       element[action].filter(
-        (file: string) => path.basename(file) === catalogFile,
+        (file: string) =>
+          path.basename(file) === catalogFile && this.isSafeCommittedPath(file),
       ),
     );
 
@@ -487,14 +566,41 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
   }
 
   /**
+   * Checks whether a committed file path from an event payload can safely be
+   * interpolated into a location target or refresh key. Only plain relative
+   * paths that resolve within the fetched project are accepted; traversal,
+   * URL-shaped, or control-character paths are dropped. Control characters
+   * are rejected because URL parsing removes some of them before resolving
+   * dot segments, which can turn an otherwise plain path into a traversal.
+   */
+  private isSafeCommittedPath(file: string): boolean {
+    if (
+      !file ||
+      file.startsWith('/') ||
+      file.includes('\\') ||
+      /[%?#]/.test(file) ||
+      // eslint-disable-next-line no-control-regex
+      /[\x00-\x1f\u007f]/.test(file)
+    ) {
+      return false;
+    }
+
+    return file
+      .split('/')
+      .every(
+        segment => segment.length > 0 && segment !== '.' && segment !== '..',
+      );
+  }
+
+  /**
    * Creates Backstage location specs for committed files.
    *
    * @param project - The GitLab project information.
    * @param addedFiles - The array of added file paths.
    * @returns An array of location specs.
    */
-  private createLocationSpecCommitedFiles(
-    project: WebhookProjectSchema,
+  private createLocationSpecCommittedFiles(
+    project: GitLabProject,
     addedFiles: string[],
   ): LocationSpec[] {
     const projectBranch =
@@ -546,10 +652,7 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
       });
   }
 
-  private async shouldProcessProject(
-    project: GitLabProject,
-    client: GitLabClient,
-  ): Promise<boolean> {
+  private isProjectCompliant(project: GitLabProject): boolean {
     if (!this.config.projectPattern.test(project.path_with_namespace ?? '')) {
       this.logger.debug(
         `Skipping project ${project.path_with_namespace} as it does not match the project pattern ${this.config.projectPattern}.`,
@@ -584,6 +687,17 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
       return false;
     }
 
+    return true;
+  }
+
+  private async shouldProcessProject(
+    project: GitLabProject,
+    client: GitLabClient,
+  ): Promise<boolean> {
+    if (!this.isProjectCompliant(project)) {
+      return false;
+    }
+
     const project_branch =
       this.config.branch ??
       project.default_branch ??
@@ -596,5 +710,17 @@ export class GitlabDiscoveryEntityProvider implements EntityProvider {
     );
 
     return hasFile;
+  }
+
+  private isGroupCompliant(name: string | undefined) {
+    const groupRegexes = Array.isArray(this.config.groupPattern)
+      ? this.config.groupPattern
+      : [this.config.groupPattern];
+
+    if (name) {
+      return groupRegexes.some(reg => reg.test(name));
+    }
+
+    return false;
   }
 }

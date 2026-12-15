@@ -46,7 +46,7 @@ want to document on Storybook.
 
 See below an example of the structure:
 
-```
+```text
 core
 └── src
     └── components
@@ -55,8 +55,11 @@ core
             └── Progress.stories.tsx
 ```
 
-> _Note: make sure your component story file has the following format
-> componentName.stories.tsx_
+:::note
+
+Make sure your component story file has the following format
+componentName.stories.tsx
+:::
 
 ## Running locally
 

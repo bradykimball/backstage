@@ -17,7 +17,7 @@
 import { Entity, GroupEntity, UserEntity } from '@backstage/catalog-model';
 import { catalogApiRef, EntityProvider } from '@backstage/plugin-catalog-react';
 import { renderInTestApp, TestApiProvider } from '@backstage/test-utils';
-import { queryByText } from '@testing-library/react';
+import { queryByText, screen } from '@testing-library/react';
 import { catalogIndexRouteRef } from '../../../routes';
 import { OwnershipCard } from './OwnershipCard';
 import { catalogApiMock } from '@backstage/plugin-catalog-react/testUtils';
@@ -36,11 +36,21 @@ const items = [
       {
         type: 'ownedBy',
         targetRef: 'group:default/my-team',
-        target: {
-          name: 'my-team',
-          namespace: 'default',
-          kind: 'group',
-        },
+      },
+    ],
+  },
+  {
+    kind: 'Resource',
+    metadata: {
+      name: 'my-resource',
+    },
+    spec: {
+      type: 'database',
+    },
+    relations: [
+      {
+        type: 'ownedBy',
+        targetRef: 'group:default/my-team',
       },
     ],
   },
@@ -56,11 +66,6 @@ const items = [
       {
         type: 'ownedBy',
         targetRef: 'group:default/my-team',
-        target: {
-          name: 'my-team',
-          namespace: 'default',
-          kind: 'group',
-        },
       },
     ],
   },
@@ -77,11 +82,6 @@ const items = [
       {
         type: 'ownedBy',
         targetRef: 'group:default/my-team',
-        target: {
-          name: 'my-team',
-          namespace: 'default',
-          kind: 'group',
-        },
       },
     ],
   },
@@ -160,7 +160,7 @@ describe('OwnershipCard', () => {
     expect(mockedGetEntities).toHaveBeenCalledWith({
       filter: [
         {
-          kind: ['Component', 'API', 'System'],
+          kind: ['Component', 'API', 'System', 'Resource'],
           'relations.ownedBy': ['group:default/my-team'],
         },
       ],
@@ -189,6 +189,50 @@ describe('OwnershipCard', () => {
     expect(
       queryByText(getByText('SYSTEM').closest('a')!, '1'),
     ).toBeInTheDocument();
+  });
+
+  it('uses unique keys for matching types of different kinds', async () => {
+    const catalogApi = catalogApiMock({
+      entities: [
+        {
+          apiVersion: 'backstage.io/v1alpha1',
+          kind: 'Component',
+          metadata: { name: 'my-service' },
+          spec: { type: 'service' },
+        },
+        {
+          apiVersion: 'backstage.io/v1alpha1',
+          kind: 'Resource',
+          metadata: { name: 'service-resource' },
+          spec: { type: 'service' },
+        },
+      ],
+    });
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    try {
+      await renderInTestApp(
+        <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
+          <EntityProvider entity={groupEntity}>
+            <OwnershipCard />
+          </EntityProvider>
+        </TestApiProvider>,
+        {
+          mountedRoutes: {
+            '/create': catalogIndexRouteRef,
+          },
+        },
+      );
+
+      await expect(screen.findAllByText('SERVICE')).resolves.toHaveLength(2);
+      expect(consoleError.mock.calls.flat().join(' ')).not.toContain(
+        'Encountered two children with the same key',
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('applies CustomFilterDefinition', async () => {
@@ -244,7 +288,7 @@ describe('OwnershipCard', () => {
     // This env does not support URLSearchParams
     const queryParams = decodeURIComponent(href);
 
-    expect(queryParams).toContain('filters[owners]=my-team');
+    expect(queryParams).toContain('filters[owners]=group:default/my-team');
   });
 
   it('links to the catalog with the user and groups filters from an user profile', async () => {
@@ -267,7 +311,7 @@ describe('OwnershipCard', () => {
     // This env does not support URLSearchParams
     const queryParams = decodeURIComponent(href);
     expect(queryParams).toMatch(
-      /filters\[owners\]=custom\/some\-team.*filters\[owners\]=user:the-user/,
+      /filters\[owners\]=group:custom\/some\-team.*filters\[owners\]=user:default\/the-user/,
     );
   });
 
@@ -275,7 +319,7 @@ describe('OwnershipCard', () => {
     it('shows relations toggle', async () => {
       const catalogApi = catalogApiMock({ entities: items });
 
-      const { getByTitle } = await renderInTestApp(
+      await renderInTestApp(
         <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
           <EntityProvider entity={groupEntity}>
             <OwnershipCard />
@@ -288,13 +332,15 @@ describe('OwnershipCard', () => {
         },
       );
 
-      expect(getByTitle('Direct Relations')).toBeInTheDocument();
+      expect(
+        screen.getByRole('switch', { name: 'Include indirect ownership' }),
+      ).toBeInTheDocument();
     });
 
     it('hides relations toggle', async () => {
       const catalogApi = catalogApiMock({ entities: items });
 
-      const rendered = await renderInTestApp(
+      await renderInTestApp(
         <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
           <EntityProvider entity={groupEntity}>
             <OwnershipCard hideRelationsToggle />
@@ -307,13 +353,13 @@ describe('OwnershipCard', () => {
         },
       );
 
-      expect(rendered.queryByText('Direct Relations')).toBeNull();
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     });
 
     it('overrides relation type', async () => {
       const catalogApi = catalogApiMock({ entities: items });
 
-      const { getByTitle } = await renderInTestApp(
+      await renderInTestApp(
         <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
           <EntityProvider entity={groupEntity}>
             <OwnershipCard relationsType="aggregated" />
@@ -326,13 +372,13 @@ describe('OwnershipCard', () => {
         },
       );
 
-      expect(getByTitle('Aggregated Relations')).toBeInTheDocument();
+      await expect(screen.findByRole('switch')).resolves.toBeChecked();
     });
 
     it('defaults to aggregated for User entity kind', async () => {
       const catalogApi = catalogApiMock({ entities: items });
 
-      const { getByLabelText } = await renderInTestApp(
+      await renderInTestApp(
         <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
           <EntityProvider entity={userEntity}>
             <OwnershipCard />
@@ -345,13 +391,13 @@ describe('OwnershipCard', () => {
         },
       );
 
-      expect(getByLabelText('Ownership Type Switch')).toBeChecked();
+      await expect(screen.findByRole('switch')).resolves.toBeChecked();
     });
 
     it('defaults to direct for all entity kinds except User', async () => {
       const catalogApi = catalogApiMock({ entities: items });
 
-      const { getByLabelText } = await renderInTestApp(
+      await renderInTestApp(
         <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
           <EntityProvider entity={groupEntity}>
             <OwnershipCard />
@@ -364,13 +410,13 @@ describe('OwnershipCard', () => {
         },
       );
 
-      expect(getByLabelText('Ownership Type Switch')).not.toBeChecked();
+      expect(screen.getByRole('switch')).not.toBeChecked();
     });
 
     it('defaults to provided relationsType', async () => {
       const catalogApi = catalogApiMock({ entities: items });
 
-      const { getByLabelText } = await renderInTestApp(
+      await renderInTestApp(
         <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
           <EntityProvider entity={userEntity}>
             <OwnershipCard relationsType="direct" />
@@ -383,7 +429,7 @@ describe('OwnershipCard', () => {
         },
       );
 
-      expect(getByLabelText('Ownership Type Switch')).not.toBeChecked();
+      expect(screen.getByRole('switch')).not.toBeChecked();
     });
   });
 });

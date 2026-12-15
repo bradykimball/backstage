@@ -17,7 +17,6 @@
 import {
   Entity,
   entityEnvelopeSchemaValidator,
-  stringifyEntityRef,
 } from '@backstage/catalog-model';
 import { ProviderDatabase } from '../database/types';
 import {
@@ -26,6 +25,13 @@ import {
   EntityProviderRefreshOptions,
   EntityProviderMutation,
 } from '@backstage/plugin-catalog-node';
+import type { ExtensionPointFactoryContext } from '@backstage/backend-plugin-api';
+import { ForwardedError } from '@backstage/errors';
+
+export type EntityProviderEntry = {
+  provider: EntityProvider;
+  context?: ExtensionPointFactoryContext;
+};
 
 class Connection implements EntityProviderConnection {
   readonly validateEntityEnvelope = entityEnvelopeSchemaValidator();
@@ -43,12 +49,13 @@ class Connection implements EntityProviderConnection {
 
     if (mutation.type === 'full') {
       this.check(mutation.entities.map(e => e.entity));
+      const options = await db.prepareUnprocessedEntities({
+        sourceKey: this.config.id,
+        type: 'full',
+        items: mutation.entities,
+      });
       await db.transaction(async tx => {
-        await db.replaceUnprocessedEntities(tx, {
-          sourceKey: this.config.id,
-          type: 'full',
-          items: mutation.entities,
-        });
+        await db.replaceUnprocessedEntities(tx, options);
       });
     } else if (mutation.type === 'delta') {
       this.check(mutation.added.map(e => e.entity));
@@ -57,20 +64,14 @@ class Connection implements EntityProviderConnection {
           .map(e => ('entity' in e ? e.entity : undefined))
           .filter((e): e is Entity => Boolean(e)),
       );
+      const options = await db.prepareUnprocessedEntities({
+        sourceKey: this.config.id,
+        type: 'delta',
+        added: mutation.added,
+        removed: mutation.removed,
+      });
       await db.transaction(async tx => {
-        await db.replaceUnprocessedEntities(tx, {
-          sourceKey: this.config.id,
-          type: 'delta',
-          added: mutation.added,
-          removed: mutation.removed.map(r =>
-            'entityRef' in r
-              ? r
-              : {
-                  entityRef: stringifyEntityRef(r.entity),
-                  locationKey: r.locationKey,
-                },
-          ),
-        });
+        await db.replaceUnprocessedEntities(tx, options);
       });
     }
   }
@@ -98,15 +99,29 @@ class Connection implements EntityProviderConnection {
 
 export async function connectEntityProviders(
   db: ProviderDatabase,
-  providers: EntityProvider[],
+  providers: EntityProviderEntry[],
 ) {
   await Promise.all(
-    providers.map(async provider => {
+    providers.map(async entry => {
+      const { provider, context } = entry;
       const connection = new Connection({
         id: provider.getProviderName(),
         providerDatabase: db,
       });
-      return provider.connect(connection);
+      try {
+        await provider.connect(connection);
+      } catch (error: unknown) {
+        if (context) {
+          context.reportModuleStartupFailure({
+            error: new ForwardedError(
+              `Failed to connect entity provider '${provider.getProviderName()}'`,
+              error,
+            ),
+          });
+          return;
+        }
+        throw error;
+      }
     }),
   );
 }

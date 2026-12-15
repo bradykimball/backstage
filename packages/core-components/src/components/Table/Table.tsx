@@ -68,7 +68,7 @@ import { SelectProps } from '../Select/Select';
 import { Filter, Filters, SelectedFilters, Without } from './Filters';
 import { TableLoadingBody } from './TableLoadingBody';
 
-// Material-table is not using the standard icons available in in material-ui. https://github.com/mbrn/material-table/issues/51
+// Material-table is not using the standard icons available in material-ui. https://github.com/mbrn/material-table/issues/51
 const tableIcons: Icons = {
   Add: forwardRef<SVGSVGElement>((props, ref) => (
     <AddBox {...props} ref={ref} />
@@ -178,7 +178,7 @@ const StyledMTableToolbar = withStyles(
 )(MTableToolbar);
 
 /** @public */
-export type FiltersContainerClassKey = 'root' | 'title';
+export type FiltersContainerClassKey = 'root' | 'filterControls' | 'title';
 
 const useFilterStyles = makeStyles(
   theme => ({
@@ -186,6 +186,11 @@ const useFilterStyles = makeStyles(
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
+    },
+    filterControls: {
+      display: 'flex',
+      alignItems: 'center',
     },
     title: {
       fontWeight: theme.typography.fontWeightBold,
@@ -315,7 +320,7 @@ export function TableToolbar(toolbarProps: {
   if (hasFilters) {
     return (
       <Box className={filtersClasses.root}>
-        <Box className={filtersClasses.root}>
+        <Box className={filtersClasses.filterControls}>
           <IconButton onClick={toggleFilters} aria-label="filter list">
             <FilterList />
           </IconButton>

@@ -18,14 +18,40 @@ import {
   EntityIconLinkBlueprint,
   EntityCardBlueprint,
 } from '@backstage/plugin-catalog-react/alpha';
-import { compatWrapper } from '@backstage/core-compat-api';
 import { createExtensionInput } from '@backstage/frontend-plugin-api';
 import {
   HeaderIconLinkRow,
+  IconLinkVertical,
   IconLinkVerticalProps,
 } from '@backstage/core-components';
 import { useEntity } from '@backstage/plugin-catalog-react';
+import { Entity } from '@backstage/catalog-model';
 import { buildFilterFn } from './filter/FilterWrapper';
+
+type EntityIconLink = {
+  id: string;
+  filter: (entity: Entity) => boolean;
+  useProps: () => IconLinkVerticalProps;
+};
+
+function EntityIconLinkItem(props: Pick<EntityIconLink, 'useProps'>) {
+  const { useProps } = props;
+  const linkProps = useProps();
+  return <IconLinkVertical {...linkProps} />;
+}
+
+export function EntityIconLinkRow(props: { links: EntityIconLink[] }) {
+  const { entity } = useEntity();
+  const links = props.links.filter(link => link.filter(entity));
+
+  return links.length ? (
+    <HeaderIconLinkRow links={[]}>
+      {links.map(link => (
+        <EntityIconLinkItem key={link.id} useProps={link.useProps} />
+      ))}
+    </HeaderIconLinkRow>
+  ) : null;
+}
 
 export const catalogAboutEntityCard = EntityCardBlueprint.makeWithOverrides({
   name: 'about',
@@ -37,22 +63,17 @@ export const catalogAboutEntityCard = EntityCardBlueprint.makeWithOverrides({
     ]),
   },
   factory(originalFactory, { inputs }) {
+    const iconLinks = inputs.iconLinks.map(iconLink => ({
+      id: iconLink.node.spec.id,
+      filter: buildFilterFn(
+        iconLink.get(EntityIconLinkBlueprint.dataRefs.filterFunction),
+        iconLink.get(EntityIconLinkBlueprint.dataRefs.filterExpression),
+      ),
+      useProps: iconLink.get(EntityIconLinkBlueprint.dataRefs.useProps),
+    }));
+
     function Subheader() {
-      const { entity } = useEntity();
-      // The "useProps" functions may be calling other hooks, so we need to
-      // call them in a component function to avoid breaking the rules of hooks.
-      const links = inputs.iconLinks.reduce((rest, iconLink) => {
-        const props = iconLink.get(EntityIconLinkBlueprint.dataRefs.useProps)();
-        const filter = buildFilterFn(
-          iconLink.get(EntityIconLinkBlueprint.dataRefs.filterFunction),
-          iconLink.get(EntityIconLinkBlueprint.dataRefs.filterExpression),
-        );
-        if (filter(entity)) {
-          return [...rest, props];
-        }
-        return rest;
-      }, new Array<IconLinkVerticalProps>());
-      return links.length ? <HeaderIconLinkRow links={links} /> : null;
+      return <EntityIconLinkRow links={iconLinks} />;
     }
     return originalFactory({
       type: 'info',
@@ -65,9 +86,7 @@ export const catalogAboutEntityCard = EntityCardBlueprint.makeWithOverrides({
         const { InternalAboutCard } = await import(
           '../components/AboutCard/AboutCard'
         );
-        return compatWrapper(
-          <InternalAboutCard variant="gridItem" subheader={<Subheader />} />,
-        );
+        return <InternalAboutCard iconLinks={<Subheader />} />;
       },
     });
   },
@@ -79,9 +98,7 @@ export const catalogLinksEntityCard = EntityCardBlueprint.make({
     type: 'info',
     filter: { 'metadata.links': { $exists: true } },
     loader: async () =>
-      import('../components/EntityLinksCard').then(m =>
-        compatWrapper(<m.EntityLinksCard variant="gridItem" />),
-      ),
+      import('../components/EntityLinksCard').then(m => <m.EntityLinksCard />),
   },
 });
 
@@ -91,9 +108,9 @@ export const catalogLabelsEntityCard = EntityCardBlueprint.make({
     type: 'info',
     filter: { 'metadata.labels': { $exists: true } },
     loader: async () =>
-      import('../components/EntityLabelsCard').then(m =>
-        compatWrapper(<m.EntityLabelsCard variant="gridItem" />),
-      ),
+      import('../components/EntityLabelsCard').then(m => (
+        <m.EntityLabelsCard />
+      )),
   },
 });
 
@@ -102,9 +119,9 @@ export const catalogDependsOnComponentsEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'component' },
     loader: async () =>
-      import('../components/DependsOnComponentsCard').then(m =>
-        compatWrapper(<m.DependsOnComponentsCard variant="gridItem" />),
-      ),
+      import('../components/DependsOnComponentsCard').then(m => (
+        <m.DependsOnComponentsCard />
+      )),
   },
 });
 
@@ -113,9 +130,9 @@ export const catalogDependsOnResourcesEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'component' },
     loader: async () =>
-      import('../components/DependsOnResourcesCard').then(m =>
-        compatWrapper(<m.DependsOnResourcesCard variant="gridItem" />),
-      ),
+      import('../components/DependsOnResourcesCard').then(m => (
+        <m.DependsOnResourcesCard />
+      )),
   },
 });
 
@@ -124,9 +141,9 @@ export const catalogHasComponentsEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'system' },
     loader: async () =>
-      import('../components/HasComponentsCard').then(m =>
-        compatWrapper(<m.HasComponentsCard variant="gridItem" />),
-      ),
+      import('../components/HasComponentsCard').then(m => (
+        <m.HasComponentsCard />
+      )),
   },
 });
 
@@ -135,9 +152,9 @@ export const catalogHasResourcesEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'system' },
     loader: async () =>
-      import('../components/HasResourcesCard').then(m =>
-        compatWrapper(<m.HasResourcesCard variant="gridItem" />),
-      ),
+      import('../components/HasResourcesCard').then(m => (
+        <m.HasResourcesCard />
+      )),
   },
 });
 
@@ -146,9 +163,9 @@ export const catalogHasSubcomponentsEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'component' },
     loader: async () =>
-      import('../components/HasSubcomponentsCard').then(m =>
-        compatWrapper(<m.HasSubcomponentsCard variant="gridItem" />),
-      ),
+      import('../components/HasSubcomponentsCard').then(m => (
+        <m.HasSubcomponentsCard />
+      )),
   },
 });
 
@@ -157,9 +174,9 @@ export const catalogHasSubdomainsEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'domain' },
     loader: async () =>
-      import('../components/HasSubdomainsCard').then(m =>
-        compatWrapper(<m.HasSubdomainsCard variant="gridItem" />),
-      ),
+      import('../components/HasSubdomainsCard').then(m => (
+        <m.HasSubdomainsCard />
+      )),
   },
 });
 
@@ -168,9 +185,7 @@ export const catalogHasSystemsEntityCard = EntityCardBlueprint.make({
   params: {
     filter: { kind: 'domain' },
     loader: async () =>
-      import('../components/HasSystemsCard').then(m =>
-        compatWrapper(<m.HasSystemsCard variant="gridItem" />),
-      ),
+      import('../components/HasSystemsCard').then(m => <m.HasSystemsCard />),
   },
 });
 

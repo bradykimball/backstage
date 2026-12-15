@@ -1,5 +1,251 @@
 # @backstage/plugin-proxy-backend
 
+## 0.6.20
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.12.0
+  - @backstage/plugin-proxy-node@0.1.21
+
+## 0.6.20-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.12.0-next.1
+  - @backstage/plugin-proxy-node@0.1.21-next.1
+
+## 0.6.20-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.11.1-next.0
+  - @backstage/plugin-proxy-node@0.1.21-next.0
+
+## 0.6.19
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.11.0
+  - @backstage/plugin-proxy-node@0.1.20
+
+## 0.6.19-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.11.0-next.1
+  - @backstage/plugin-proxy-node@0.1.20-next.1
+
+## 0.6.19-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.10.2-next.0
+  - @backstage/plugin-proxy-node@0.1.20-next.0
+
+## 0.6.18
+
+### Patch Changes
+
+- 736d84e: Use locale-insensitive Unicode casing for consistent string handling across environments.
+- 42580a2: Improved request path handling in the proxy-backend.
+- 9df9292: Ensure HTTP proxy requests consistently apply their configured credential requirements.
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.10.1
+  - @backstage/plugin-proxy-node@0.1.19
+
+## 0.6.18-next.0
+
+### Patch Changes
+
+- 42580a2: Improved request path handling in the proxy-backend.
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.10.1-next.0
+  - @backstage/plugin-proxy-node@0.1.19-next.0
+
+## 0.6.16
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.10.0
+  - @backstage/plugin-proxy-node@0.1.18
+
+## 0.6.16-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.10.0-next.0
+  - @backstage/plugin-proxy-node@0.1.18-next.0
+
+## 0.6.15
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.3
+  - @backstage/plugin-proxy-node@0.1.17
+
+## 0.6.15-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.3-next.0
+  - @backstage/plugin-proxy-node@0.1.17-next.0
+
+## 0.6.14
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.2
+  - @backstage/plugin-proxy-node@0.1.16
+
+## 0.6.14-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.2-next.0
+  - @backstage/plugin-proxy-node@0.1.16-next.0
+
+## 0.6.13
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.1
+  - @backstage/plugin-proxy-node@0.1.15
+
+## 0.6.13-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.1-next.0
+  - @backstage/types@1.2.2
+  - @backstage/plugin-proxy-node@0.1.15-next.0
+
+## 0.6.12
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.0
+  - @backstage/plugin-proxy-node@0.1.14
+
+## 0.6.12-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.0-next.1
+  - @backstage/plugin-proxy-node@0.1.14-next.1
+
+## 0.6.12-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.8.1-next.0
+  - @backstage/plugin-proxy-node@0.1.14-next.0
+  - @backstage/types@1.2.2
+
+## 0.6.11
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.8.0
+  - @backstage/plugin-proxy-node@0.1.13
+
+## 0.6.11-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.8.0-next.1
+  - @backstage/plugin-proxy-node@0.1.13-next.1
+
+## 0.6.11-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.7.1-next.0
+  - @backstage/types@1.2.2
+  - @backstage/plugin-proxy-node@0.1.13-next.0
+
+## 0.6.10
+
+### Patch Changes
+
+- 7455dae: Use node prefix on native imports
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.7.0
+  - @backstage/plugin-proxy-node@0.1.12
+
+## 0.6.10-next.0
+
+### Patch Changes
+
+- 7455dae: Use node prefix on native imports
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.7.0-next.0
+  - @backstage/plugin-proxy-node@0.1.12-next.0
+  - @backstage/types@1.2.2
+
+## 0.6.9
+
+### Patch Changes
+
+- de96a60: chore(deps): bump `express` from 4.21.2 to 4.22.0
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.6.0
+  - @backstage/plugin-proxy-node@0.1.11
+
+## 0.6.9-next.1
+
+### Patch Changes
+
+- de96a60: chore(deps): bump `express` from 4.21.2 to 4.22.0
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.6.0-next.1
+  - @backstage/types@1.2.2
+  - @backstage/plugin-proxy-node@0.1.11-next.1
+
+## 0.6.9-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.5.1-next.0
+  - @backstage/plugin-proxy-node@0.1.11-next.0
+  - @backstage/types@1.2.2
+
+## 0.6.8
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.5.0
+  - @backstage/plugin-proxy-node@0.1.10
+
+## 0.6.8-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.5.0-next.1
+  - @backstage/plugin-proxy-node@0.1.10-next.1
+
 ## 0.6.8-next.0
 
 ### Patch Changes

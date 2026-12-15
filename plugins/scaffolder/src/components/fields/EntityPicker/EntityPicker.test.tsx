@@ -52,7 +52,9 @@ describe('<EntityPicker />', () => {
   let props: FieldProps<string>;
 
   const catalogApi = catalogApiMock.mock({
-    getEntities: jest.fn(async () => ({ items: entities })),
+    streamEntities: jest.fn(async function* () {
+      yield entities;
+    }),
   });
 
   let Wrapper: ComponentType<PropsWithChildren<{}>>;
@@ -95,7 +97,7 @@ describe('<EntityPicker />', () => {
         </Wrapper>,
       );
 
-      expect(catalogApi.getEntities).toHaveBeenCalledWith({
+      expect(catalogApi.streamEntities).toHaveBeenCalledWith({
         fields: [
           'kind',
           'metadata.name',
@@ -105,7 +107,6 @@ describe('<EntityPicker />', () => {
           'spec.profile.displayName',
           'spec.type',
         ],
-        filter: undefined,
       });
     });
 
@@ -137,7 +138,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('searches for users and groups', async () => {
@@ -147,11 +150,10 @@ describe('<EntityPicker />', () => {
         </Wrapper>,
       );
 
-      expect(catalogApi.getEntities).toHaveBeenCalledWith(
+      expect(catalogApi.streamEntities).toHaveBeenCalledWith(
         expect.objectContaining({
-          filter: {
-            kind: ['User'],
-          },
+          query: {},
+          filter: { kind: ['User'] },
         }),
       );
     });
@@ -182,7 +184,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('searches for a specific group entity', async () => {
@@ -192,8 +196,9 @@ describe('<EntityPicker />', () => {
         </Wrapper>,
       );
 
-      expect(catalogApi.getEntities).toHaveBeenCalledWith(
+      expect(catalogApi.streamEntities).toHaveBeenCalledWith(
         expect.objectContaining({
+          query: {},
           filter: [
             {
               kind: ['Group'],
@@ -217,7 +222,9 @@ describe('<EntityPicker />', () => {
         },
       };
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
 
       await renderInTestApp(
         <Wrapper>
@@ -225,8 +232,9 @@ describe('<EntityPicker />', () => {
         </Wrapper>,
       );
 
-      expect(catalogApi.getEntities).toHaveBeenCalledWith(
+      expect(catalogApi.streamEntities).toHaveBeenCalledWith(
         expect.objectContaining({
+          query: {},
           filter: {
             kind: ['Group'],
             'metadata.name': 'test-entity',
@@ -253,8 +261,9 @@ describe('<EntityPicker />', () => {
         </Wrapper>,
       );
 
-      expect(catalogApi.getEntities).toHaveBeenCalledWith(
+      expect(catalogApi.streamEntities).toHaveBeenCalledWith(
         expect.objectContaining({
+          query: {},
           filter: [
             {
               kind: ['User'],
@@ -291,7 +300,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
     it('Prevents user from modifying input when ui:disabled is true', async () => {
       props.uiSchema = { 'ui:disabled': true };
@@ -355,7 +366,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('searches for a Group entity', async () => {
@@ -365,8 +378,9 @@ describe('<EntityPicker />', () => {
         </Wrapper>,
       );
 
-      expect(catalogApi.getEntities).toHaveBeenCalledWith(
+      expect(catalogApi.streamEntities).toHaveBeenCalledWith(
         expect.objectContaining({
+          query: {},
           filter: [
             {
               kind: ['Group'],
@@ -375,6 +389,102 @@ describe('<EntityPicker />', () => {
           ],
         }),
       );
+    });
+  });
+
+  describe('ui:autoSelect behavior', () => {
+    beforeEach(() => {
+      uiSchema = {
+        'ui:options': {
+          defaultKind: 'Group',
+        },
+      };
+      props = {
+        onChange,
+        schema,
+        required,
+        uiSchema,
+        rawErrors,
+        formData,
+      } as unknown as FieldProps<any>;
+
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
+    });
+
+    it('default behavior', async () => {
+      const { getByRole } = await renderInTestApp(
+        <Wrapper>
+          <EntityPicker {...props} />
+        </Wrapper>,
+      );
+
+      const input = getByRole('textbox');
+
+      // Type partial match and blur
+      fireEvent.change(input, { target: { value: 'team' } });
+      fireEvent.blur(input);
+
+      // Default behavior with freeSolo enabled processes the typed value
+      expect(onChange).toHaveBeenCalledWith('group:default/team');
+    });
+
+    it('does not autoSelect value onBlur', async () => {
+      uiSchema = {
+        'ui:options': {
+          defaultKind: 'Group',
+          autoSelect: false,
+        },
+      };
+      props = {
+        ...props,
+        uiSchema,
+      } as unknown as FieldProps<any>;
+
+      const { getByRole } = await renderInTestApp(
+        <Wrapper>
+          <EntityPicker {...props} />
+        </Wrapper>,
+      );
+
+      const input = getByRole('textbox');
+
+      // Type and blur - with autoSelect=false, the autocomplete won't auto-select on blur
+      fireEvent.change(input, { target: { value: 'team' } });
+      fireEvent.blur(input);
+
+      // With autoSelect=false, onChange should not be called on blur
+      // This is the key difference - users must explicitly select an option
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('autoSelects entity onBlur', async () => {
+      uiSchema = {
+        'ui:options': {
+          defaultKind: 'Group',
+          autoSelect: true,
+        },
+      };
+      props = {
+        ...props,
+        uiSchema,
+      } as unknown as FieldProps<any>;
+
+      const { getByRole } = await renderInTestApp(
+        <Wrapper>
+          <EntityPicker {...props} />
+        </Wrapper>,
+      );
+
+      const input = getByRole('textbox');
+
+      // Type and blur
+      fireEvent.change(input, { target: { value: 'squad' } });
+      fireEvent.blur(input);
+
+      // With autoSelect=true and freeSolo, processes the typed value
+      expect(onChange).toHaveBeenCalledWith('group:default/squad');
     });
   });
 
@@ -394,7 +504,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('returns the full entityRef when entity exists in the list', async () => {
@@ -445,13 +557,14 @@ describe('<EntityPicker />', () => {
     });
 
     it('renders selection displayName', async () => {
-      catalogApi.getEntities.mockResolvedValue({
-        items: entities.map(item => ({
-          ...item,
-          spec: {
-            profile: { displayName: item.metadata.name.replace('-', ' ') },
-          },
-        })),
+      const items = entities.map(item => ({
+        ...item,
+        spec: {
+          profile: { displayName: item.metadata.name.replace('-', ' ') },
+        },
+      }));
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield items;
       });
 
       const { getByRole, getByText } = await renderInTestApp(
@@ -474,14 +587,15 @@ describe('<EntityPicker />', () => {
     });
 
     it('renders selection title', async () => {
-      catalogApi.getEntities.mockResolvedValue({
-        items: entities.map(item => ({
-          ...item,
-          metadata: {
-            ...item.metadata,
-            title: item.metadata.name.replace('-', ' ').toUpperCase(),
-          },
-        })),
+      const items = entities.map(item => ({
+        ...item,
+        metadata: {
+          ...item.metadata,
+          title: item.metadata.name.replace('-', ' ').toUpperCase(),
+        },
+      }));
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield items;
       });
 
       const { getByRole, getByText } = await renderInTestApp(
@@ -529,7 +643,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('User enters clear input', async () => {
@@ -626,7 +742,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('User enters clear input', async () => {
@@ -724,7 +842,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('User enters clear input', async () => {
@@ -822,7 +942,9 @@ describe('<EntityPicker />', () => {
         formData,
       } as unknown as FieldProps<any>;
 
-      catalogApi.getEntities.mockResolvedValue({ items: entities });
+      catalogApi.streamEntities.mockImplementation(async function* () {
+        yield entities;
+      });
     });
 
     it('User enters clear input', async () => {

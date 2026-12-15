@@ -37,13 +37,13 @@ export const OpenApiDefinitionWidget = (
   props: OpenApiDefinitionWidgetProps,
 ) => {
   const validSubmitMethods = props.supportedSubmitMethods?.map(method =>
-    method.toLocaleLowerCase(),
+    method.toLowerCase(),
   );
   return (
     <Suspense fallback={<Progress />}>
       <LazyOpenApiDefinition
         {...props}
-        supportedSubmitMethods={validSubmitMethods}
+        supportedSubmitMethods={validSubmitMethods as any}
       />
     </Suspense>
   );

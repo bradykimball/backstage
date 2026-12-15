@@ -9,6 +9,8 @@ The root HTTP router is a service that allows you to register routes on the root
 
 The `/api/:pluginId/` path prefix is reserved for use by plugins to register their own routes via the [HttpRouter](./http-router.md) service.
 
+Each registered root path must be distinct. Registration fails if a path overlaps an existing path; comparisons are case-insensitive and treat trailing slashes as equivalent.
+
 ## Using the service
 
 The following example shows how to get the root HTTP router service in your `example` backend plugin to register a health check route.
@@ -164,7 +166,7 @@ Note that requests towards `/api/*` will never be handled by the `routes` handle
 
 The root HTTP Router service also allows for configuration of the underlying Node.js HTTP server object. This is useful for modifying settings on the HTTP server itself, such as server [`timeout`](https://nodejs.org/api/http.html#servertimeout), [`keepAliveTimeout`](https://nodejs.org/api/http.html#serverkeepalivetimeout), and [`headersTimeout`](https://nodejs.org/api/http.html#serverheaderstimeout).
 
-A `applyDefaults` helper is also made available to use the default app/router configuration while still enabling custom server configuration
+An `applyDefaults` helper is also made available to use the default app/router configuration while still enabling custom server configuration
 
 ```ts
 import { rootHttpRouterServiceFactory } from '@backstage/backend-defaults/rootHttpRouter';

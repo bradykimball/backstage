@@ -14,49 +14,118 @@
  * limitations under the License.
  */
 
+import { BUIRoutingProvider } from '../../navigation/BUIRoutingProvider';
 import { forwardRef, useEffect } from 'react';
-import {
-  Select as AriaSelect,
-  SelectValue,
-  Button,
-  Popover,
-  ListBox,
-  ListBoxItem,
-  Text,
-} from 'react-aria-components';
-import clsx from 'clsx';
-import { SelectProps } from './types';
-import { useStyles } from '../../hooks/useStyles';
+import { Select as AriaSelect } from 'react-aria-components';
+import type {
+  CollectionItem,
+  NormalizedOption,
+} from '../../types/selectableCollection';
+import type { Key } from 'react-aria-components';
+import type { ChangeValueType } from 'react-stately/useSelectState';
+import type { SelectContentOwnProps, SelectProps } from './types';
+import { useDefinition } from '../../hooks/useDefinition';
+import { SelectDefinition } from './definition';
 import { FieldLabel } from '../FieldLabel';
 import { FieldError } from '../FieldError';
-import styles from './Select.module.css';
-import stylesPopover from '../Popover/Popover.module.css';
-import { RiArrowDownSLine, RiCheckLine } from '@remixicon/react';
+import { Popover } from '../Popover';
+import { SelectTrigger } from './SelectTrigger';
+import { SelectContent } from './SelectContent';
+import {
+  useCollectionAdapter,
+  type CollectionAdapterResult,
+} from '../../hooks/useCollectionAdapter';
+import { useTrackedSelectionKeys } from '../../hooks/useTrackedSelectionKeys';
+import {
+  getItemKeys,
+  resolveCollectionSource,
+  toSelection,
+} from '../../utils/selectableCollection';
 
-/** @public */
-export const Select = forwardRef<HTMLDivElement, SelectProps>((props, ref) => {
-  const { classNames: popoverClassNames } = useStyles('Popover');
-  const { classNames, dataAttributes, cleanedProps } = useStyles('Select', {
-    size: 'small',
-    placeholder: 'Select an option',
-    ...props,
-  });
+function resolveSelectSearch<T extends CollectionItem>({
+  search,
+  searchable,
+  searchPlaceholder,
+}: {
+  search?: SelectContentOwnProps<T>['search'];
+  searchable?: boolean;
+  searchPlaceholder?: string;
+}): SelectContentOwnProps<T>['search'] {
+  if (search !== undefined) {
+    return search;
+  }
+
+  if (searchable) {
+    return { placeholder: searchPlaceholder };
+  }
+
+  return undefined;
+}
+
+function resolveContentSearch<T extends CollectionItem>(
+  search: SelectContentOwnProps<T>['search'],
+  collection: CollectionAdapterResult<T>,
+): SelectContentOwnProps<T>['search'] {
+  if (typeof search !== 'object') {
+    return search;
+  }
+
+  return {
+    ...search,
+    inputValue: collection.inputValue,
+    defaultInputValue: collection.defaultInputValue,
+    onInputChange: collection.onInputChange,
+  } as SelectContentOwnProps<T>['search'];
+}
+
+function getRetainedOptions<T extends CollectionItem>(
+  flatOptions: NormalizedOption[] | undefined,
+  canonicalItems: T[],
+) {
+  if (!flatOptions) {
+    return undefined;
+  }
+
+  const sourceIds = getItemKeys(flatOptions);
+  return canonicalItems.filter(item => !sourceIds.has(item.id));
+}
+
+/**
+ * A dropdown picker for selecting one or multiple options from a list, with optional search filtering and inline error display.
+ *
+ * @public
+ */
+function SelectImpl<
+  M extends 'single' | 'multiple' = 'single' | 'multiple',
+  T extends CollectionItem = NormalizedOption,
+>(props: SelectProps<M, T>, ref: React.ForwardedRef<HTMLDivElement>) {
+  const { ownProps, restProps, dataAttributes } = useDefinition(
+    SelectDefinition,
+    {
+      placeholder: 'Select an option',
+      ...props,
+    },
+  );
 
   const {
-    className,
+    classes,
     label,
     description,
     options,
-    placeholder,
-    size,
     icon,
-    'aria-label': ariaLabel,
-    'aria-labelledby': ariaLabelledBy,
+    searchable,
+    searchPlaceholder,
+    search,
+    loading,
+    items,
+    children,
+    dependencies,
     isRequired,
     secondaryLabel,
-    style,
-    ...rest
-  } = cleanedProps;
+  } = ownProps;
+
+  const ariaLabel = restProps['aria-label'];
+  const ariaLabelledBy = restProps['aria-labelledby'];
 
   useEffect(() => {
     if (!label && !ariaLabel && !ariaLabelledBy) {
@@ -66,70 +135,91 @@ export const Select = forwardRef<HTMLDivElement, SelectProps>((props, ref) => {
     }
   }, [label, ariaLabel, ariaLabelledBy]);
 
-  // If a secondary label is provided, use it. Otherwise, use 'Required' if the field is required.
   const secondaryLabelText = secondaryLabel || (isRequired ? 'Required' : null);
+  const resolvedSearch = resolveSelectSearch<T>({
+    search: search as SelectContentOwnProps<T>['search'],
+    searchable,
+    searchPlaceholder,
+  });
+  const collectionSource = resolveCollectionSource<T>({ options, items });
+  const controlledValue =
+    restProps.value !== undefined ? restProps.value : restProps.selectedKey;
+  const defaultValue =
+    restProps.defaultValue !== undefined
+      ? restProps.defaultValue
+      : restProps.defaultSelectedKey;
+  const trackedSelection = useTrackedSelectionKeys({
+    selectedKeys:
+      controlledValue === undefined ? undefined : toSelection(controlledValue),
+    defaultSelectedKeys: toSelection(defaultValue),
+  });
+  const collection = useCollectionAdapter({
+    items: collectionSource.source,
+    selectedKeys: trackedSelection.selectedKeys,
+    search: resolvedSearch,
+    loading,
+  });
+  const retainedOptions = getRetainedOptions(
+    collectionSource.flatOptions,
+    collection.canonicalItems,
+  );
+  const renderedItems = collectionSource.rendersItems
+    ? collection.canonicalItems
+    : undefined;
+  const contentSearch = resolveContentSearch(resolvedSearch, collection);
+  const handleChange = (value: ChangeValueType<M>) => {
+    trackedSelection.onSelectionChange(toSelection(value));
+    restProps.onChange?.(value);
+  };
 
   return (
-    <AriaSelect
-      className={clsx(classNames.root, styles[classNames.root], className)}
-      {...dataAttributes}
-      ref={ref}
-      aria-label={ariaLabel}
-      aria-labelledby={ariaLabelledBy}
-      {...rest}
-    >
-      <FieldLabel
-        label={label}
-        secondaryLabel={secondaryLabelText}
-        description={description}
-      />
-      <Button
-        className={clsx(classNames.trigger, styles[classNames.trigger])}
-        data-size={dataAttributes['data-size']}
+    <BUIRoutingProvider>
+      <AriaSelect
+        className={classes.root}
+        {...dataAttributes}
+        ref={ref}
+        {...restProps}
+        onChange={handleChange}
+        allowsEmptyCollection
       >
-        {icon}
-        <SelectValue
-          className={clsx(classNames.value, styles[classNames.value])}
+        <FieldLabel
+          label={label}
+          secondaryLabel={secondaryLabelText}
+          description={description}
+          descriptionSlot="description"
         />
-        <RiArrowDownSLine aria-hidden="true" />
-      </Button>
-      <FieldError />
-      <Popover
-        className={clsx(
-          popoverClassNames.root,
-          stylesPopover[popoverClassNames.root],
-        )}
-      >
-        <ListBox className={clsx(classNames.list, styles[classNames.list])}>
-          {options?.map(option => (
-            <ListBoxItem
-              key={option.value}
-              id={option.value}
-              className={clsx(classNames.item, styles[classNames.item])}
-            >
-              <div
-                className={clsx(
-                  classNames.itemIndicator,
-                  styles[classNames.itemIndicator],
-                )}
-              >
-                <RiCheckLine />
-              </div>
-              <Text
-                slot="label"
-                className={clsx(
-                  classNames.itemLabel,
-                  styles[classNames.itemLabel],
-                )}
-              >
-                {option.label}
-              </Text>
-            </ListBoxItem>
-          ))}
-        </ListBox>
-      </Popover>
-    </AriaSelect>
+        <SelectTrigger icon={icon} />
+        <FieldError />
+        <Popover className={classes.popover} hideArrow {...dataAttributes}>
+          <SelectContent
+            search={contentSearch}
+            options={collectionSource.options}
+            items={renderedItems}
+            dependencies={dependencies}
+            loading={collection.loading}
+            isStale={collection.isStale}
+            visibleIds={collection.visibleIds}
+            retainedOptions={
+              retainedOptions as unknown as ReadonlyArray<NormalizedOption>
+            }
+          >
+            {children}
+          </SelectContent>
+        </Popover>
+      </AriaSelect>
+    </BUIRoutingProvider>
   );
-});
+}
+
+/** @public */
+export const Select = forwardRef(SelectImpl) as {
+  <
+    M extends 'single' | 'multiple' = 'single' | 'multiple',
+    T extends { id: Key } = NormalizedOption,
+  >(
+    props: SelectProps<M, T> & React.RefAttributes<HTMLDivElement>,
+  ): React.ReactElement | null;
+  displayName?: string;
+};
 
 Select.displayName = 'Select';

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { IncomingMessage } from 'http';
+import { IncomingMessage } from 'node:http';
 import request from 'supertest';
 import waitForExpect from 'wait-for-expect';
 
@@ -27,6 +27,12 @@ import { stringifyEntityRef } from '@backstage/catalog-model';
 import { catalogServiceMock } from '@backstage/plugin-catalog-node/testUtils';
 import { TemplateEntityV1beta3 } from '@backstage/plugin-scaffolder-common';
 import { scaffolderAutocompleteExtensionPoint } from '@backstage/plugin-scaffolder-node/alpha';
+import {
+  scaffolderPermissions,
+  RESOURCE_TYPE_SCAFFOLDER_TEMPLATE,
+  RESOURCE_TYPE_SCAFFOLDER_ACTION,
+  RESOURCE_TYPE_SCAFFOLDER_TASK,
+} from '@backstage/plugin-scaffolder-common/alpha';
 
 import { scaffolderPlugin } from './ScaffolderPlugin';
 
@@ -793,7 +799,7 @@ describe('scaffolderPlugin', () => {
 
     let statusCode: IncomingMessage['statusCode'] = undefined;
     let headers: IncomingMessage['headers'] = {};
-    const responseDataFn = jest.fn();
+    let responseData = '';
 
     // Get event stream for the task
     const req = request(server)
@@ -802,11 +808,15 @@ describe('scaffolderPlugin', () => {
       .parse((res, _) => {
         ({ statusCode, headers } = res as unknown as IncomingMessage);
 
+        res.setEncoding('utf8');
         res.on('data', chunk => {
-          responseDataFn(chunk.toString());
+          responseData += chunk;
 
           // the server expects the client to abort the request
-          if (chunk.includes('completion')) {
+          if (
+            responseData.includes('event: completion\n') &&
+            responseData.endsWith('\n\n')
+          ) {
             req.abort();
           }
         });
@@ -819,13 +829,10 @@ describe('scaffolderPlugin', () => {
 
     expect(statusCode).toBe(200);
     expect(headers['content-type']).toBe('text/event-stream');
-    expect(responseDataFn).toHaveBeenCalledTimes(10);
-    expect(responseDataFn).toHaveBeenLastCalledWith(
-      expect.stringContaining(taskId),
-    );
-    expect(responseDataFn).toHaveBeenLastCalledWith(
-      expect.stringContaining('event: completion'),
-    );
+    const events = responseData.split('\n\n').filter(Boolean);
+    expect(events).toHaveLength(10);
+    expect(events[events.length - 1]).toContain(taskId);
+    expect(events[events.length - 1]).toContain('event: completion');
   });
 
   it('supports fetching event stream for a task with after query', async () => {
@@ -865,7 +872,7 @@ describe('scaffolderPlugin', () => {
 
     let statusCode: IncomingMessage['statusCode'] = undefined;
     let headers: IncomingMessage['headers'] = {};
-    const responseDataFn = jest.fn();
+    let responseData = '';
 
     // Get event stream for the task
     const req = request(server)
@@ -875,11 +882,15 @@ describe('scaffolderPlugin', () => {
       .parse((res, _) => {
         ({ statusCode, headers } = res as unknown as IncomingMessage);
 
+        res.setEncoding('utf8');
         res.on('data', chunk => {
-          responseDataFn(chunk.toString());
+          responseData += chunk;
 
           // the server expects the client to abort the request
-          if (chunk.includes('completion')) {
+          if (
+            responseData.includes('event: completion\n') &&
+            responseData.endsWith('\n\n')
+          ) {
             req.abort();
           }
         });
@@ -892,21 +903,12 @@ describe('scaffolderPlugin', () => {
 
     expect(statusCode).toBe(200);
     expect(headers['content-type']).toBe('text/event-stream');
-    expect(responseDataFn).toHaveBeenCalledTimes(2);
-    expect(responseDataFn).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining(taskId),
-    );
-    expect(responseDataFn).toHaveBeenNthCalledWith(
-      1,
-      expect.stringContaining('event: log'),
-    );
-    expect(responseDataFn).toHaveBeenLastCalledWith(
-      expect.stringContaining(taskId),
-    );
-    expect(responseDataFn).toHaveBeenLastCalledWith(
-      expect.stringContaining('event: completion'),
-    );
+    const events = responseData.split('\n\n').filter(Boolean);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toContain(taskId);
+    expect(events[0]).toContain('event: log');
+    expect(events[1]).toContain(taskId);
+    expect(events[1]).toContain('event: completion');
   });
 
   it('supports fetching events for a task', async () => {
@@ -1214,6 +1216,32 @@ describe('scaffolderPlugin', () => {
       resource: 'my-resource',
       token: mockToken,
     });
+  });
+
+  it('exposes permissions metadata via the well-known endpoint', async () => {
+    const { server } = await startTestBackend({
+      features: [scaffolderPlugin],
+    });
+
+    const { body, status } = await request(server).get(
+      '/api/scaffolder/.well-known/backstage/permissions/metadata',
+    );
+
+    expect(status).toBe(200);
+
+    const permissionNames = body.permissions.map(
+      (p: { name: string }) => p.name,
+    );
+    for (const permission of scaffolderPermissions) {
+      expect(permissionNames).toContain(permission.name);
+    }
+
+    const ruleResourceTypes = body.rules.map(
+      (r: { resourceType: string }) => r.resourceType,
+    );
+    expect(ruleResourceTypes).toContain(RESOURCE_TYPE_SCAFFOLDER_TEMPLATE);
+    expect(ruleResourceTypes).toContain(RESOURCE_TYPE_SCAFFOLDER_ACTION);
+    expect(ruleResourceTypes).toContain(RESOURCE_TYPE_SCAFFOLDER_TASK);
   });
 
   it('supports listing templating extensions', async () => {

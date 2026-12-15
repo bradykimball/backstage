@@ -17,12 +17,17 @@
 export {
   type TranslationMessages,
   type TranslationMessagesOptions,
+  createTranslationMessages,
+} from './TranslationMessages';
+export {
   type TranslationResource,
   type TranslationResourceOptions,
-  type TranslationRef,
-  type TranslationRefOptions,
-  createTranslationMessages,
   createTranslationResource,
+} from './TranslationResource';
+export {
+  type TranslationRef,
+  type TranslationRefTuple,
+  type TranslationRefOptions,
   createTranslationRef,
-  useTranslationRef,
-} from '@backstage/core-plugin-api/alpha';
+} from './TranslationRef';
+export { useTranslationRef } from './useTranslationRef';

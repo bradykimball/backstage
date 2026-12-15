@@ -33,7 +33,10 @@ import {
   AuthorizeResult,
   BasicPermission,
 } from '@backstage/plugin-permission-common';
-import { unprocessedEntitiesDeletePermission } from '@backstage/plugin-catalog-unprocessed-entities-common';
+import {
+  unprocessedEntitiesDeletePermission,
+  unprocessedEntitiesReadPermission,
+} from '@backstage/plugin-catalog-unprocessed-entities-common';
 import { NotAllowedError } from '@backstage/errors';
 
 /**
@@ -108,8 +111,9 @@ export class UnprocessedEntitiesModule {
 
   private async pending(owner?: string): Promise<HydratedRefreshState[]> {
     const res = (
-      await this.database('refresh_state.*')
-        .from('refresh_state')
+      await this.database('refresh_state')
+        // Only candidate columns; final_entities shares some column names.
+        .select('refresh_state.*')
         .leftJoin(
           'final_entities',
           'final_entities.entity_id',
@@ -126,8 +130,9 @@ export class UnprocessedEntitiesModule {
 
   private async failed(owner?: string): Promise<HydratedRefreshState[]> {
     const res = (
-      await this.database('refresh_state.*')
-        .from('refresh_state')
+      await this.database('refresh_state')
+        // Only candidate columns; final_entities shares some column names.
+        .select('refresh_state.*')
         .rightJoin(
           'final_entities',
           'final_entities.entity_id',
@@ -158,6 +163,14 @@ export class UnprocessedEntitiesModule {
 
     this.moduleRouter
       .get('/entities/unprocessed/failed', async (req, res) => {
+        const authorized = await isRequestAuthorized(
+          req,
+          unprocessedEntitiesReadPermission,
+        );
+        if (!authorized) {
+          throw new NotAllowedError('Unauthorized');
+        }
+
         return res.json(
           await this.unprocessed({
             reason: 'failed',
@@ -167,6 +180,14 @@ export class UnprocessedEntitiesModule {
         );
       })
       .get('/entities/unprocessed/pending', async (req, res) => {
+        const authorized = await isRequestAuthorized(
+          req,
+          unprocessedEntitiesReadPermission,
+        );
+        if (!authorized) {
+          throw new NotAllowedError('Unauthorized');
+        }
+
         return res.json(
           await this.unprocessed({
             reason: 'pending',

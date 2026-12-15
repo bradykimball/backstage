@@ -14,42 +14,56 @@
  * limitations under the License.
  */
 
-import { forwardRef } from 'react';
-import { Checkbox as CheckboxPrimitive } from '@base-ui-components/react/checkbox';
+import { forwardRef, useEffect } from 'react';
+import { Checkbox as RACheckbox } from 'react-aria-components';
 import type { CheckboxProps } from './types';
-import { useStyles } from '../../hooks/useStyles';
-import clsx from 'clsx';
-import styles from './Checkbox.module.css';
-import { RiCheckLine } from '@remixicon/react';
+import { useDefinition } from '../../hooks/useDefinition';
+import { CheckboxDefinition } from './definition';
+import { RiCheckLine, RiSubtractLine } from '@remixicon/react';
 
-/** @public */
-export const Checkbox = forwardRef<HTMLButtonElement, CheckboxProps>(
+/**
+ * A form checkbox input with support for indeterminate state and accessible labeling.
+ *
+ * @public
+ */
+export const Checkbox = forwardRef<HTMLLabelElement, CheckboxProps>(
   (props, ref) => {
-    const { classNames, cleanedProps } = useStyles('Checkbox', props);
-    const { label, onChange, className, ...rest } = cleanedProps;
-
-    const checkboxElement = (
-      <CheckboxPrimitive.Root
-        ref={ref}
-        className={clsx(classNames.root, styles[classNames.root], className)}
-        onCheckedChange={onChange}
-        {...rest}
-      >
-        <CheckboxPrimitive.Indicator
-          className={clsx(classNames.indicator, styles[classNames.indicator])}
-        >
-          <RiCheckLine size={12} />
-        </CheckboxPrimitive.Indicator>
-      </CheckboxPrimitive.Root>
+    const { ownProps, restProps, dataAttributes } = useDefinition(
+      CheckboxDefinition,
+      props,
     );
+    const { classes, children } = ownProps;
+    const ariaLabel = restProps['aria-label'];
+    const ariaLabelledBy = restProps['aria-labelledby'];
 
-    return label ? (
-      <label className={clsx(classNames.label, styles[classNames.label])}>
-        {checkboxElement}
-        {label}
-      </label>
-    ) : (
-      checkboxElement
+    useEffect(() => {
+      if (!children && !ariaLabel && !ariaLabelledBy) {
+        console.warn(
+          'Checkbox requires either a visible label, aria-label, or aria-labelledby for accessibility',
+        );
+      }
+    }, [children, ariaLabel, ariaLabelledBy]);
+
+    return (
+      <RACheckbox
+        ref={ref}
+        className={classes.root}
+        {...dataAttributes}
+        {...restProps}
+      >
+        {({ isIndeterminate }) => (
+          <>
+            <div className={classes.indicator} aria-hidden="true">
+              {isIndeterminate ? (
+                <RiSubtractLine size={12} />
+              ) : (
+                <RiCheckLine size={12} />
+              )}
+            </div>
+            {children != null && <div>{children}</div>}
+          </>
+        )}
+      </RACheckbox>
     );
   },
 );

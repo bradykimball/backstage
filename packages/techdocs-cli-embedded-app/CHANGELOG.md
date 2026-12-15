@@ -1,5 +1,761 @@
 # techdocs-cli-embedded-app
 
+## 0.2.126
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-plugin-api@1.0.0
+  - @backstage/plugin-app-react@0.3.0
+  - @backstage/frontend-defaults@0.5.8
+  - @backstage/plugin-catalog@2.1.0
+  - @backstage/core-components@0.18.16
+  - @backstage/cli@0.36.8
+  - @backstage/test-utils@1.8.0
+  - @backstage/ui@0.20.0
+  - @backstage/core-app-api@1.20.7
+  - @backstage/integration-react@1.3.0
+  - @backstage/plugin-techdocs@1.20.0
+  - @backstage/plugin-techdocs-react@1.5.0
+  - @backstage/theme@0.7.4
+  - @backstage/catalog-model@1.10.3
+  - @backstage/config@1.3.11
+
+## 0.2.126-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.11-next.2
+  - @backstage/core-components@0.18.16-next.1
+  - @backstage/ui@0.20.0-next.0
+  - @backstage/core-app-api@1.20.7-next.2
+  - @backstage/cli@0.36.8-next.2
+  - @backstage/frontend-defaults@0.5.8-next.2
+  - @backstage/frontend-plugin-api@0.19.0-next.2
+  - @backstage/plugin-app-react@0.3.0-next.2
+  - @backstage/catalog-model@1.10.3-next.0
+  - @backstage/config@1.3.11-next.0
+  - @backstage/plugin-techdocs@1.19.1-next.2
+  - @backstage/integration-react@1.2.24-next.1
+  - @backstage/plugin-techdocs-react@1.4.1-next.2
+  - @backstage/test-utils@1.7.24-next.1
+
+## 0.2.126-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-defaults@0.5.8-next.1
+  - @backstage/cli@0.36.8-next.1
+  - @backstage/core-app-api@1.20.7-next.1
+  - @backstage/frontend-plugin-api@0.19.0-next.1
+  - @backstage/plugin-app-react@0.3.0-next.1
+  - @backstage/plugin-catalog@2.0.11-next.1
+  - @backstage/plugin-techdocs@1.19.1-next.1
+  - @backstage/plugin-techdocs-react@1.4.1-next.1
+
+## 0.2.126-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-plugin-api@0.18.3-next.0
+  - @backstage/plugin-techdocs@1.19.1-next.0
+  - @backstage/cli@0.36.8-next.0
+  - @backstage/frontend-defaults@0.5.8-next.0
+  - @backstage/plugin-app-react@0.2.9-next.0
+  - @backstage/plugin-catalog@2.0.11-next.0
+  - @backstage/plugin-techdocs-react@1.4.1-next.0
+  - @backstage/core-app-api@1.20.7-next.0
+  - @backstage/core-components@0.18.16-next.0
+  - @backstage/integration-react@1.2.24-next.0
+  - @backstage/test-utils@1.7.24-next.0
+
+## 0.2.125
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-plugin-api@0.18.2
+  - @backstage/ui@0.19.0
+  - @backstage/plugin-techdocs-react@1.4.0
+  - @backstage/plugin-catalog@2.0.10
+  - @backstage/cli@0.36.7
+  - @backstage/config@1.3.10
+  - @backstage/core-components@0.18.15
+  - @backstage/plugin-techdocs@1.19.0
+  - @backstage/catalog-model@1.10.2
+  - @backstage/core-app-api@1.20.6
+  - @backstage/frontend-defaults@0.5.7
+  - @backstage/integration-react@1.2.23
+  - @backstage/test-utils@1.7.23
+  - @backstage/plugin-app-react@0.2.8
+
+## 0.2.125-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-plugin-api@0.18.2-next.1
+  - @backstage/plugin-catalog@2.0.10-next.3
+  - @backstage/core-components@0.18.15-next.3
+  - @backstage/plugin-techdocs@1.19.0-next.2
+  - @backstage/ui@0.19.0-next.0
+  - @backstage/core-app-api@1.20.6-next.1
+
+## 0.2.125-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/config@1.3.10-next.0
+  - @backstage/cli@0.36.7-next.0
+  - @backstage/plugin-techdocs@1.19.0-next.0
+  - @backstage/integration-react@1.2.23-next.0
+  - @backstage/core-app-api@1.20.6-next.0
+  - @backstage/core-components@0.18.15-next.0
+  - @backstage/frontend-defaults@0.5.7-next.0
+  - @backstage/frontend-plugin-api@0.18.2-next.0
+  - @backstage/test-utils@1.7.23-next.0
+  - @backstage/plugin-techdocs-react@1.3.16-next.0
+  - @backstage/catalog-model@1.10.2-next.0
+  - @backstage/plugin-catalog@2.0.10-next.0
+  - @backstage/plugin-app-react@0.2.8-next.0
+
+## 0.2.124
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.9
+  - @backstage/core-components@0.18.14
+  - @backstage/ui@0.18.0
+  - @backstage/catalog-model@1.10.1
+  - @backstage/core-app-api@1.20.5
+  - @backstage/plugin-techdocs@1.18.1
+  - @backstage/plugin-techdocs-react@1.3.15
+  - @backstage/cli@0.36.6
+  - @backstage/config@1.3.9
+  - @backstage/frontend-plugin-api@0.18.1
+  - @backstage/plugin-app-react@0.2.7
+  - @backstage/test-utils@1.7.22
+  - @backstage/frontend-defaults@0.5.6
+  - @backstage/integration-react@1.2.22
+
+## 0.2.124-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/cli@0.36.6-next.1
+  - @backstage/config@1.3.9-next.0
+  - @backstage/plugin-catalog@2.0.9-next.2
+  - @backstage/plugin-app-react@0.2.7-next.1
+  - @backstage/ui@0.18.0-next.2
+  - @backstage/core-app-api@1.20.5-next.2
+  - @backstage/core-components@0.18.14-next.2
+  - @backstage/frontend-defaults@0.5.6-next.2
+  - @backstage/frontend-plugin-api@0.18.1-next.1
+  - @backstage/integration-react@1.2.22-next.1
+  - @backstage/test-utils@1.7.22-next.2
+  - @backstage/plugin-techdocs@1.18.1-next.2
+  - @backstage/plugin-techdocs-react@1.3.15-next.2
+
+## 0.2.124-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/core-components@0.18.14-next.1
+  - @backstage/plugin-catalog@2.0.9-next.1
+  - @backstage/frontend-plugin-api@0.18.1-next.0
+  - @backstage/test-utils@1.7.22-next.1
+  - @backstage/plugin-techdocs@1.18.1-next.1
+  - @backstage/ui@0.18.0-next.1
+  - @backstage/integration-react@1.2.22-next.0
+  - @backstage/frontend-defaults@0.5.6-next.1
+  - @backstage/plugin-app-react@0.2.7-next.0
+  - @backstage/plugin-techdocs-react@1.3.15-next.1
+  - @backstage/core-app-api@1.20.5-next.1
+
+## 0.2.124-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.17.2-next.0
+  - @backstage/plugin-catalog@2.0.9-next.0
+  - @backstage/core-app-api@1.20.5-next.0
+  - @backstage/core-components@0.18.14-next.0
+  - @backstage/plugin-techdocs@1.18.1-next.0
+  - @backstage/cli@0.36.6-next.0
+  - @backstage/frontend-defaults@0.5.6-next.0
+  - @backstage/test-utils@1.7.22-next.0
+  - @backstage/plugin-techdocs-react@1.3.15-next.0
+
+## 0.2.123
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/catalog-model@1.10.0
+  - @backstage/core-components@0.18.13
+  - @backstage/plugin-techdocs@1.18.0
+  - @backstage/plugin-catalog@2.0.8
+  - @backstage/core-app-api@1.20.4
+  - @backstage/ui@0.17.1
+  - @backstage/test-utils@1.7.21
+  - @backstage/frontend-plugin-api@0.18.0
+  - @backstage/plugin-app-react@0.2.6
+  - @backstage/cli@0.36.5
+  - @backstage/frontend-defaults@0.5.5
+  - @backstage/integration-react@1.2.21
+  - @backstage/plugin-techdocs-react@1.3.14
+
+## 0.2.123-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.8-next.2
+  - @backstage/frontend-plugin-api@0.18.0-next.0
+  - @backstage/plugin-app-react@0.2.6-next.0
+  - @backstage/cli@0.36.5-next.1
+  - @backstage/frontend-defaults@0.5.5-next.1
+  - @backstage/plugin-techdocs@1.18.0-next.2
+  - @backstage/plugin-techdocs-react@1.3.14-next.1
+  - @backstage/core-app-api@1.20.4-next.1
+  - @backstage/core-components@0.18.13-next.2
+  - @backstage/integration-react@1.2.21-next.1
+  - @backstage/test-utils@1.7.21-next.1
+
+## 0.2.123-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-techdocs@1.18.0-next.1
+  - @backstage/core-components@0.18.13-next.1
+  - @backstage/plugin-catalog@2.0.8-next.1
+  - @backstage/integration-react@1.2.21-next.0
+  - @backstage/cli@0.36.5-next.0
+
+## 0.2.123-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/core-components@0.18.13-next.0
+  - @backstage/ui@0.17.1-next.0
+  - @backstage/plugin-techdocs@1.18.0-next.0
+  - @backstage/frontend-defaults@0.5.5-next.0
+  - @backstage/plugin-catalog@2.0.8-next.0
+  - @backstage/plugin-techdocs-react@1.3.14-next.0
+  - @backstage/core-app-api@1.20.4-next.0
+  - @backstage/test-utils@1.7.21-next.0
+
+## 0.2.122
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-plugin-api@0.17.3
+  - @backstage/ui@0.17.0
+  - @backstage/plugin-catalog@2.0.7
+  - @backstage/plugin-techdocs@1.17.8
+  - @backstage/core-components@0.18.12
+  - @backstage/core-app-api@1.20.3
+  - @backstage/cli@0.36.4
+  - @backstage/plugin-techdocs-react@1.3.13
+  - @backstage/frontend-defaults@0.5.4
+  - @backstage/integration-react@1.2.20
+  - @backstage/test-utils@1.7.20
+  - @backstage/plugin-app-react@0.2.5
+
+## 0.2.122-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.7-next.0
+  - @backstage/ui@0.17.0-next.0
+  - @backstage/plugin-techdocs@1.17.8-next.0
+  - @backstage/cli@0.36.4-next.0
+  - @backstage/core-app-api@1.20.3-next.0
+  - @backstage/frontend-defaults@0.5.4-next.0
+  - @backstage/frontend-plugin-api@0.17.3-next.0
+  - @backstage/core-components@0.18.12-next.0
+  - @backstage/integration-react@1.2.20-next.0
+  - @backstage/test-utils@1.7.20-next.0
+  - @backstage/plugin-app-react@0.2.5-next.0
+  - @backstage/plugin-techdocs-react@1.3.13-next.0
+
+## 0.2.121
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.6
+  - @backstage/cli@0.36.3
+  - @backstage/core-components@0.18.11
+  - @backstage/frontend-plugin-api@0.17.2
+  - @backstage/ui@0.16.0
+  - @backstage/plugin-techdocs@1.17.7
+  - @backstage/frontend-defaults@0.5.3
+  - @backstage/core-app-api@1.20.2
+  - @backstage/integration-react@1.2.19
+  - @backstage/test-utils@1.7.19
+  - @backstage/plugin-app-react@0.2.4
+  - @backstage/plugin-techdocs-react@1.3.12
+
+## 0.2.121-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/frontend-plugin-api@0.17.2-next.0
+  - @backstage/core-components@0.18.11-next.1
+  - @backstage/ui@0.15.1-next.0
+  - @backstage/cli@0.36.3-next.1
+  - @backstage/frontend-defaults@0.5.3-next.1
+  - @backstage/plugin-app-react@0.2.4-next.0
+  - @backstage/plugin-catalog@2.0.6-next.1
+  - @backstage/plugin-techdocs@1.17.7-next.1
+  - @backstage/plugin-techdocs-react@1.3.12-next.1
+  - @backstage/core-app-api@1.20.2-next.0
+  - @backstage/integration-react@1.2.19-next.1
+  - @backstage/test-utils@1.7.19-next.0
+
+## 0.2.121-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.6-next.0
+  - @backstage/core-components@0.18.11-next.0
+  - @backstage/cli@0.36.3-next.0
+  - @backstage/plugin-techdocs@1.17.7-next.0
+  - @backstage/frontend-defaults@0.5.3-next.0
+  - @backstage/integration-react@1.2.19-next.0
+  - @backstage/plugin-techdocs-react@1.3.12-next.0
+
+## 0.2.120
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/catalog-model@1.9.0
+  - @backstage/core-components@0.18.10
+  - @backstage/ui@0.15.0
+  - @backstage/plugin-catalog@2.0.5
+  - @backstage/frontend-defaults@0.5.2
+  - @backstage/frontend-plugin-api@0.17.0
+  - @backstage/plugin-techdocs@1.17.6
+  - @backstage/cli@0.36.2
+  - @backstage/plugin-techdocs-react@1.3.11
+  - @backstage/plugin-app-react@0.2.3
+  - @backstage/config@1.3.8
+  - @backstage/core-app-api@1.20.1
+  - @backstage/integration-react@1.2.18
+  - @backstage/test-utils@1.7.18
+
+## 0.2.120-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/core-components@0.18.10-next.0
+  - @backstage/ui@0.15.0-next.0
+  - @backstage/plugin-techdocs@1.17.6-next.0
+  - @backstage/cli@0.36.2-next.0
+  - @backstage/frontend-plugin-api@0.17.0-next.0
+  - @backstage/plugin-catalog@2.0.5-next.0
+  - @backstage/plugin-techdocs-react@1.3.11-next.0
+  - @backstage/frontend-defaults@0.5.2-next.0
+  - @backstage/integration-react@1.2.18-next.0
+  - @backstage/core-app-api@1.20.1-next.0
+  - @backstage/catalog-model@1.8.1-next.0
+  - @backstage/config@1.3.8-next.0
+  - @backstage/plugin-app-react@0.2.3-next.0
+  - @backstage/test-utils@1.7.18-next.0
+  - @backstage/theme@0.7.3
+
+## 0.2.119
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.14.0
+  - @backstage/theme@0.7.3
+  - @backstage/cli@0.36.1
+  - @backstage/plugin-catalog@2.0.2
+  - @backstage/catalog-model@1.8.0
+  - @backstage/core-app-api@1.20.0
+  - @backstage/frontend-plugin-api@0.16.0
+  - @backstage/core-components@0.18.9
+  - @backstage/plugin-techdocs@1.17.3
+  - @backstage/frontend-defaults@0.5.1
+  - @backstage/test-utils@1.7.17
+  - @backstage/config@1.3.7
+  - @backstage/integration-react@1.2.17
+  - @backstage/plugin-app-react@0.2.2
+  - @backstage/plugin-techdocs-react@1.3.10
+
+## 0.2.119-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.14.0-next.2
+  - @backstage/theme@0.7.3-next.0
+  - @backstage/plugin-catalog@2.0.2-next.2
+  - @backstage/core-app-api@1.20.0-next.2
+  - @backstage/cli@0.36.1-next.2
+  - @backstage/core-components@0.18.9-next.1
+  - @backstage/plugin-techdocs@1.17.3-next.2
+  - @backstage/catalog-model@1.7.8-next.0
+  - @backstage/config@1.3.7-next.0
+  - @backstage/frontend-defaults@0.5.1-next.2
+  - @backstage/frontend-plugin-api@0.16.0-next.2
+  - @backstage/test-utils@1.7.17-next.2
+  - @backstage/plugin-techdocs-react@1.3.10-next.2
+  - @backstage/integration-react@1.2.17-next.1
+
+## 0.2.119-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/cli@0.36.1-next.1
+  - @backstage/ui@0.14.0-next.1
+  - @backstage/core-app-api@1.20.0-next.1
+  - @backstage/frontend-plugin-api@0.16.0-next.1
+  - @backstage/core-components@0.18.9-next.0
+  - @backstage/test-utils@1.7.17-next.1
+  - @backstage/plugin-catalog@2.0.2-next.1
+  - @backstage/plugin-techdocs@1.17.3-next.1
+  - @backstage/frontend-defaults@0.5.1-next.1
+  - @backstage/plugin-app-react@0.2.2-next.1
+  - @backstage/plugin-techdocs-react@1.3.10-next.1
+
+## 0.2.119-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@2.0.2-next.0
+  - @backstage/ui@0.14.0-next.0
+  - @backstage/plugin-techdocs@1.17.3-next.0
+  - @backstage/core-components@0.18.9-next.0
+  - @backstage/frontend-plugin-api@0.15.2-next.0
+  - @backstage/core-app-api@1.19.7-next.0
+  - @backstage/cli@0.36.1-next.0
+  - @backstage/frontend-defaults@0.5.1-next.0
+  - @backstage/integration-react@1.2.17-next.0
+  - @backstage/plugin-techdocs-react@1.3.10-next.0
+  - @backstage/plugin-app-react@0.2.2-next.0
+  - @backstage/test-utils@1.7.17-next.0
+  - @backstage/catalog-model@1.7.7
+  - @backstage/config@1.3.6
+  - @backstage/theme@0.7.2
+
+## 0.2.118
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/cli@0.36.0
+  - @backstage/ui@0.13.0
+  - @backstage/core-components@0.18.8
+  - @backstage/frontend-plugin-api@0.15.0
+  - @backstage/core-app-api@1.19.6
+  - @backstage/plugin-techdocs@1.17.1
+  - @backstage/plugin-catalog@2.0.0
+  - @backstage/plugin-app-react@0.2.1
+  - @backstage/frontend-defaults@0.5.0
+  - @backstage/catalog-model@1.7.7
+  - @backstage/integration-react@1.2.16
+  - @backstage/test-utils@1.7.16
+  - @backstage/plugin-techdocs-react@1.3.9
+
+## 0.2.118-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.13.0-next.2
+  - @backstage/cli@0.36.0-next.2
+  - @backstage/core-app-api@1.19.6-next.1
+  - @backstage/plugin-techdocs@1.17.1-next.2
+  - @backstage/frontend-plugin-api@0.15.0-next.1
+  - @backstage/core-components@0.18.8-next.1
+  - @backstage/plugin-app-react@0.2.1-next.1
+  - @backstage/frontend-defaults@0.5.0-next.1
+  - @backstage/plugin-catalog@2.0.0-next.2
+  - @backstage/plugin-techdocs-react@1.3.9-next.1
+
+## 0.2.118-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.13.0-next.1
+  - @backstage/cli@0.36.0-next.1
+  - @backstage/plugin-techdocs@1.17.1-next.1
+  - @backstage/plugin-catalog@1.34.0-next.1
+  - @backstage/catalog-model@1.7.6
+  - @backstage/config@1.3.6
+  - @backstage/core-app-api@1.19.6-next.0
+  - @backstage/core-components@0.18.8-next.0
+  - @backstage/frontend-defaults@0.4.1-next.0
+  - @backstage/frontend-plugin-api@0.14.2-next.0
+  - @backstage/integration-react@1.2.16-next.1
+  - @backstage/test-utils@1.7.16-next.0
+  - @backstage/theme@0.7.2
+  - @backstage/plugin-app-react@0.2.1-next.0
+  - @backstage/plugin-techdocs-react@1.3.9-next.0
+
+## 0.2.118-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.12.1-next.0
+  - @backstage/cli@0.35.5-next.0
+  - @backstage/frontend-plugin-api@0.14.2-next.0
+  - @backstage/plugin-catalog@1.33.1-next.0
+  - @backstage/plugin-techdocs@1.17.1-next.0
+  - @backstage/catalog-model@1.7.6
+  - @backstage/config@1.3.6
+  - @backstage/core-app-api@1.19.6-next.0
+  - @backstage/core-components@0.18.8-next.0
+  - @backstage/frontend-defaults@0.4.1-next.0
+  - @backstage/integration-react@1.2.16-next.0
+  - @backstage/test-utils@1.7.16-next.0
+  - @backstage/theme@0.7.2
+  - @backstage/plugin-app-react@0.2.1-next.0
+  - @backstage/plugin-techdocs-react@1.3.9-next.0
+
+## 0.2.117
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.12.0
+  - @backstage/frontend-defaults@0.4.0
+  - @backstage/cli@0.35.4
+  - @backstage/core-components@0.18.7
+  - @backstage/plugin-catalog@1.33.0
+  - @backstage/core-app-api@1.19.5
+  - @backstage/plugin-techdocs@1.17.0
+  - @backstage/theme@0.7.2
+  - @backstage/frontend-plugin-api@0.14.0
+  - @backstage/plugin-app-react@0.2.0
+  - @backstage/plugin-techdocs-react@1.3.8
+  - @backstage/integration-react@1.2.15
+  - @backstage/test-utils@1.7.15
+
+## 0.2.117-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-catalog@1.33.0-next.1
+  - @backstage/ui@0.12.0-next.1
+  - @backstage/theme@0.7.2-next.0
+  - @backstage/cli@0.35.4-next.1
+  - @backstage/plugin-techdocs@1.16.3-next.1
+  - @backstage/app-defaults@1.7.5-next.1
+  - @backstage/core-components@0.18.7-next.1
+  - @backstage/test-utils@1.7.15-next.1
+  - @backstage/plugin-techdocs-react@1.3.8-next.0
+  - @backstage/integration-react@1.2.15-next.1
+
+## 0.2.117-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/cli@0.35.3-next.0
+  - @backstage/ui@0.12.0-next.0
+  - @backstage/core-components@0.18.6-next.0
+  - @backstage/plugin-techdocs@1.16.3-next.0
+  - @backstage/core-plugin-api@1.12.2-next.0
+  - @backstage/plugin-techdocs-react@1.3.8-next.0
+  - @backstage/core-app-api@1.19.4-next.0
+  - @backstage/plugin-catalog@1.32.3-next.0
+  - @backstage/app-defaults@1.7.5-next.0
+  - @backstage/catalog-model@1.7.6
+  - @backstage/config@1.3.6
+  - @backstage/integration-react@1.2.15-next.0
+  - @backstage/test-utils@1.7.15-next.0
+  - @backstage/theme@0.7.1
+
+## 0.2.116
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.11.0
+  - @backstage/plugin-catalog@1.32.2
+  - @backstage/cli@0.35.2
+  - @backstage/core-components@0.18.5
+  - @backstage/plugin-techdocs@1.16.2
+  - @backstage/app-defaults@1.7.4
+  - @backstage/integration-react@1.2.14
+  - @backstage/plugin-techdocs-react@1.3.7
+
+## 0.2.116-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/core-components@0.18.5-next.0
+  - @backstage/app-defaults@1.7.4-next.0
+  - @backstage/cli@0.35.2-next.1
+  - @backstage/integration-react@1.2.14-next.0
+  - @backstage/plugin-catalog@1.32.2-next.1
+  - @backstage/plugin-techdocs@1.16.2-next.1
+  - @backstage/plugin-techdocs-react@1.3.7-next.0
+
+## 0.2.116-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/cli@0.35.2-next.1
+  - @backstage/integration-react@1.2.14-next.0
+  - @backstage/plugin-techdocs@1.16.2-next.0
+  - @backstage/plugin-catalog@1.32.2-next.0
+
+## 0.2.116-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.11.0-next.0
+  - @backstage/cli@0.35.2-next.0
+  - @backstage/app-defaults@1.7.3
+  - @backstage/catalog-model@1.7.6
+  - @backstage/config@1.3.6
+  - @backstage/core-app-api@1.19.3
+  - @backstage/core-components@0.18.4
+  - @backstage/core-plugin-api@1.12.1
+  - @backstage/integration-react@1.2.13
+  - @backstage/test-utils@1.7.14
+  - @backstage/theme@0.7.1
+  - @backstage/plugin-catalog@1.32.1
+  - @backstage/plugin-techdocs@1.16.1
+  - @backstage/plugin-techdocs-react@1.3.6
+
+## 0.2.115
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/core-app-api@1.19.3
+  - @backstage/cli@0.35.0
+  - @backstage/ui@0.10.0
+  - @backstage/plugin-techdocs@1.16.1
+  - @backstage/plugin-catalog@1.32.1
+  - @backstage/core-components@0.18.4
+  - @backstage/test-utils@1.7.14
+  - @backstage/core-plugin-api@1.12.1
+  - @backstage/theme@0.7.1
+  - @backstage/app-defaults@1.7.3
+  - @backstage/integration-react@1.2.13
+  - @backstage/plugin-techdocs-react@1.3.6
+
+## 0.2.115-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/core-app-api@1.19.3-next.1
+  - @backstage/cli@0.35.0-next.2
+  - @backstage/plugin-techdocs@1.16.1-next.2
+  - @backstage/plugin-catalog@1.32.1-next.1
+  - @backstage/core-components@0.18.4-next.2
+  - @backstage/app-defaults@1.7.3-next.0
+  - @backstage/catalog-model@1.7.6
+  - @backstage/config@1.3.6
+  - @backstage/core-plugin-api@1.12.1-next.0
+  - @backstage/integration-react@1.2.13-next.0
+  - @backstage/test-utils@1.7.14-next.0
+  - @backstage/theme@0.7.1-next.0
+  - @backstage/ui@0.10.0-next.1
+  - @backstage/plugin-techdocs-react@1.3.6-next.0
+
+## 0.2.115-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.10.0-next.1
+  - @backstage/core-components@0.18.4-next.1
+  - @backstage/cli@0.34.6-next.1
+  - @backstage/plugin-techdocs@1.16.1-next.1
+
+## 0.2.115-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.9.1-next.0
+  - @backstage/core-app-api@1.19.3-next.0
+  - @backstage/test-utils@1.7.14-next.0
+  - @backstage/core-plugin-api@1.12.1-next.0
+  - @backstage/plugin-techdocs@1.16.1-next.0
+  - @backstage/plugin-catalog@1.32.1-next.0
+  - @backstage/cli@0.34.6-next.0
+  - @backstage/theme@0.7.1-next.0
+  - @backstage/plugin-techdocs-react@1.3.6-next.0
+  - @backstage/integration-react@1.2.13-next.0
+  - @backstage/app-defaults@1.7.3-next.0
+  - @backstage/core-components@0.18.4-next.0
+  - @backstage/config@1.3.6
+  - @backstage/catalog-model@1.7.6
+
+## 0.2.114
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.9.0
+  - @backstage/cli@0.34.5
+  - @backstage/plugin-techdocs@1.16.0
+  - @backstage/plugin-catalog@1.32.0
+  - @backstage/core-components@0.18.3
+  - @backstage/core-plugin-api@1.12.0
+  - @backstage/core-app-api@1.19.2
+  - @backstage/config@1.3.6
+  - @backstage/catalog-model@1.7.6
+  - @backstage/plugin-techdocs-react@1.3.5
+  - @backstage/app-defaults@1.7.2
+  - @backstage/integration-react@1.2.12
+  - @backstage/test-utils@1.7.13
+
+## 0.2.114-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.9.0-next.2
+  - @backstage/plugin-techdocs@1.16.0-next.1
+  - @backstage/plugin-catalog@1.32.0-next.1
+  - @backstage/cli@0.34.5-next.1
+  - @backstage/core-components@0.18.3-next.1
+  - @backstage/core-plugin-api@1.11.2-next.1
+  - @backstage/core-app-api@1.19.2-next.1
+
+## 0.2.114-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/ui@0.9.0-next.1
+
 ## 0.2.114-next.0
 
 ### Patch Changes

@@ -37,6 +37,8 @@ const createBitbucketCloudBranchRestriction = async (opts: {
     token?: string;
     username?: string;
     appPassword?: string;
+    clientId?: string;
+    clientSecret?: string;
   };
 }) => {
   const {
@@ -52,7 +54,7 @@ const createBitbucketCloudBranchRestriction = async (opts: {
     authorization,
   } = opts;
 
-  const bitbucket = getBitbucketClient(authorization);
+  const bitbucket = await getBitbucketClient(authorization);
   return await bitbucket.branchrestrictions.create({
     _body: {
       groups: groups,
@@ -76,8 +78,9 @@ const createBitbucketCloudBranchRestriction = async (opts: {
  */
 export function createBitbucketCloudBranchRestrictionAction(options: {
   integrations: ScmIntegrationRegistry;
+  requireScmUserCredentials?: boolean;
 }) {
-  const { integrations } = options;
+  const { integrations, requireScmUserCredentials } = options;
   return createTemplateAction({
     id: 'bitbucketCloud:branchRestriction:create',
     examples,
@@ -138,7 +141,16 @@ export function createBitbucketCloudBranchRestrictionAction(options: {
         );
       }
 
-      const authorization = token ? { token: token } : integrationConfig.config;
+      if (requireScmUserCredentials && !token) {
+        throw new InputError(
+          `No user credentials provided for host ${host}, but scaffolder.requireScmUserCredentials is enabled`,
+        );
+      }
+
+      const authorization =
+        token || requireScmUserCredentials
+          ? { token: token }
+          : integrationConfig.config;
 
       const response = await createBitbucketCloudBranchRestriction({
         workspace: workspace,

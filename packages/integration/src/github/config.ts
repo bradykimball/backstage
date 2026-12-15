@@ -15,7 +15,7 @@
  */
 
 import { Config } from '@backstage/config';
-import { trimEnd } from 'lodash';
+import lodash from 'lodash';
 import { isValidHost } from '../helpers';
 
 const GITHUB_HOST = 'github.com';
@@ -109,6 +109,10 @@ export type GithubAppConfig = {
    * https://docs.github.com/en/rest/reference/apps#list-installations-for-the-authenticated-app--code-samples
    */
   allowedInstallationOwners?: string[];
+  /**
+   * If true, then an installation token will be issued for access when no other token is available.
+   */
+  publicAccess?: boolean;
 };
 
 /**
@@ -133,6 +137,7 @@ export function readGithubIntegrationConfig(
     allowedInstallationOwners: c.getOptionalStringArray(
       'allowedInstallationOwners',
     ),
+    publicAccess: c.getOptionalBoolean('publicAccess'),
   }));
 
   if (!isValidHost(host)) {
@@ -142,13 +147,13 @@ export function readGithubIntegrationConfig(
   }
 
   if (apiBaseUrl) {
-    apiBaseUrl = trimEnd(apiBaseUrl, '/');
+    apiBaseUrl = lodash.trimEnd(apiBaseUrl, '/');
   } else if (host === GITHUB_HOST) {
     apiBaseUrl = GITHUB_API_BASE_URL;
   }
 
   if (rawBaseUrl) {
-    rawBaseUrl = trimEnd(rawBaseUrl, '/');
+    rawBaseUrl = lodash.trimEnd(rawBaseUrl, '/');
   } else if (host === GITHUB_HOST) {
     rawBaseUrl = GITHUB_RAW_BASE_URL;
   }

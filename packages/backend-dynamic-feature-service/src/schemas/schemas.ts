@@ -20,11 +20,11 @@ import {
   createServiceFactory,
   createServiceRef,
 } from '@backstage/backend-plugin-api';
-import { findPaths } from '@backstage/cli-common';
+import { targetPaths } from '@backstage/cli-common';
 
 import fs from 'fs-extra';
-import * as path from 'path';
-import * as url from 'url';
+import * as path from 'node:path';
+import * as url from 'node:url';
 import { isEmpty } from 'lodash';
 import { LoggerService } from '@backstage/backend-plugin-api';
 import { JsonObject } from '@backstage/types';
@@ -65,7 +65,7 @@ export interface DynamicPluginsSchemasOptions {
    * Function that returns the path to the Json schema file for a given scanned plugin package.
    * The path is either absolute, or relative to the plugin package root directory.
    *
-   * Default behavior is to look for the `dist/configSchema.json` relative path.
+   * Default behavior is to look for the `dist/.config-schema.json` relative path.
    *
    * @param pluginPackage - The scanned plugin package.
    * @returns the absolute or plugin-relative path to the Json schema file.
@@ -100,7 +100,7 @@ const dynamicPluginsSchemasServiceFactoryWithOptions = (
               config,
               logger,
               // eslint-disable-next-line no-restricted-syntax
-              backstageRoot: findPaths(__dirname).targetRoot,
+              backstageRoot: targetPaths.rootDir,
               preferAlpha: true,
             });
 

@@ -40,10 +40,14 @@ describe('convertLegacyPlugin', () => {
         "externalRoutes": {},
         "featureFlags": [],
         "getExtension": [Function],
+        "icon": undefined,
         "id": "test",
+        "if": undefined,
         "info": [Function],
         "infoOptions": undefined,
+        "pluginId": "test",
         "routes": {},
+        "title": undefined,
         "toString": [Function],
         "version": "v1",
         "withOverrides": [Function],
@@ -78,7 +82,7 @@ describe('convertLegacyPlugin', () => {
 
     const internalConverted = OpaqueFrontendPlugin.toInternal(converted);
 
-    expect(internalConverted.id).toBe('test');
+    expect(internalConverted.pluginId).toBe('test');
     expect(internalConverted.routes).toEqual({
       test: routeRef,
     });

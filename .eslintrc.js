@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
-var path = require('path');
+var path = require('node:path');
 
 module.exports = {
   root: true,
-  plugins: ['@spotify', 'notice', 'react', 'testing-library', '@backstage'],
+  plugins: ['@spotify', 'notice', 'react', 'testing-library', '@backstage', 'node-import'],
   rules: {
+    'node-import/prefer-node-protocol': 1,
     '@backstage/no-mixed-plugin-imports': [
       'error',
       {
@@ -52,20 +53,6 @@ module.exports = {
     ],
     'no-restricted-syntax': [
       'error',
-      {
-        message:
-          "Avoid using .toLowerCase(), use .toLocaleLowerCase('en-US') instead. " +
-          'This rule can sometimes be ignored when converting text to be displayed to the user.',
-        selector:
-          "CallExpression[arguments.length=0] > MemberExpression[property.name='toLowerCase']",
-      },
-      {
-        message:
-          "Avoid using .toUpperCase(), use .toLocaleUpperCase('en-US') instead. " +
-          'This rule can sometimes be ignored when converting text to be displayed to the user.',
-        selector:
-          "CallExpression[arguments.length=0] > MemberExpression[property.name='toUpperCase']",
-      },
       {
         message: "React default imports are deprecated. Follow the x migration guide for details.",
         selector:

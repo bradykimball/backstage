@@ -16,6 +16,8 @@
 
 import { Git } from '../scm';
 import { LoggerService } from '@backstage/backend-plugin-api';
+import fs from 'fs-extra';
+import path from 'node:path';
 
 /**
  * @public
@@ -47,6 +49,10 @@ export async function initRepoAndPush(input: {
     ...auth,
     logger,
   });
+
+  // Make the initialization authoritative: any pre-existing `.git`
+  // directory is replaced rather than reused.
+  await fs.remove(path.join(dir, '.git'));
 
   await git.init({
     dir,
@@ -202,6 +208,27 @@ export async function addFiles(options: {
   });
 
   await git.add({ dir, filepath });
+}
+
+/**
+ * @public
+ */
+export async function removeFiles(options: {
+  dir: string;
+  filepath: string;
+  // For use cases where token has to be used with Basic Auth
+  // it has to be provided as password together with a username
+  // which may be a fixed value defined by the provider.
+  auth: { username: string; password: string } | { token: string };
+  logger?: LoggerService | undefined;
+}): Promise<void> {
+  const { dir, filepath, auth, logger } = options;
+  const git = Git.fromAuth({
+    ...auth,
+    logger,
+  });
+
+  await git.remove({ dir, filepath });
 }
 
 /**

@@ -23,8 +23,7 @@ import { RouteRefsById } from './collectRouteIds';
 import { ErrorCollector } from '../wiring/createErrorCollector';
 import { Config } from '@backstage/config';
 import { JsonObject } from '@backstage/types';
-// eslint-disable-next-line @backstage/no-relative-monorepo-imports
-import { toInternalExternalRouteRef } from '../../../frontend-plugin-api/src/routing/ExternalRouteRef';
+import { OpaqueExternalRouteRef } from '@internal/frontend';
 
 /**
  * Extracts a union of the keys in a map whose value extends the given type
@@ -82,8 +81,11 @@ export function resolveRouteBindings(
   config: Config,
   routesById: RouteRefsById,
   collector: ErrorCollector,
-): Map<ExternalRouteRef, RouteRef | SubRouteRef> {
-  const result = new Map<ExternalRouteRef, RouteRef | SubRouteRef>();
+): Map<ExternalRouteRef, RouteRef | SubRouteRef | undefined> {
+  const result = new Map<
+    ExternalRouteRef,
+    RouteRef | SubRouteRef | undefined
+  >();
   const disabledExternalRefs = new Set<ExternalRouteRef>();
 
   // Perform callback bindings first with highest priority
@@ -166,7 +168,7 @@ export function resolveRouteBindings(
   for (const externalRef of routesById.externalRoutes.values()) {
     if (!result.has(externalRef) && !disabledExternalRefs.has(externalRef)) {
       const defaultRefId =
-        toInternalExternalRouteRef(externalRef).getDefaultTarget();
+        OpaqueExternalRouteRef.toInternal(externalRef).getDefaultTarget();
       if (defaultRefId) {
         const defaultRef = routesById.routes.get(defaultRefId);
         if (defaultRef) {
@@ -176,6 +178,12 @@ export function resolveRouteBindings(
     }
   }
 
+  // Preserve disabled bindings so resolution cannot restore their defaults.
+  for (const ref of disabledExternalRefs) {
+    if (!result.has(ref)) {
+      result.set(ref, undefined);
+    }
+  }
   return result;
 }
 

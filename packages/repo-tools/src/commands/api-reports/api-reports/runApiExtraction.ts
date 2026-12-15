@@ -25,15 +25,15 @@ import { TSDocConfigFile } from '@microsoft/tsdoc-config';
 import fs from 'fs-extra';
 import { groupBy } from 'lodash';
 import { minimatch } from 'minimatch';
-import { join, relative as relativePath, resolve as resolvePath } from 'path';
+import {
+  join,
+  relative as relativePath,
+  resolve as resolvePath,
+} from 'node:path';
 import { getPackageExportDetails } from '../../../lib/getPackageExportDetails';
-import { paths as cliPaths } from '../../../lib/paths';
-import { logApiReportInstructions } from '../common';
+import { targetPaths } from '@backstage/cli-common';
+import { logApiReportInstructions, logReportDiff } from '../common';
 import { patchApiReportGeneration } from './patchApiReportGeneration';
-
-const tmpDir = cliPaths.resolveTargetRoot(
-  './node_modules/.cache/api-extractor',
-);
 
 export async function countApiReportWarnings(reportPath: string) {
   try {
@@ -96,7 +96,7 @@ async function findPackageEntryPoints(packageDirs: string[]): Promise<
   return Promise.all(
     packageDirs.map(async packageDir => {
       const pkg = await fs.readJson(
-        cliPaths.resolveTargetRoot(packageDir, 'package.json'),
+        targetPaths.resolveRoot(packageDir, 'package.json'),
       );
 
       return getPackageExportDetails(pkg).map(details => {
@@ -139,11 +139,7 @@ export async function runApiExtraction({
   // inspected.
   const allDistTypesEntryPointPaths = allEntryPoints.map(
     ({ packageDir, distTypesPath }) => {
-      return cliPaths.resolveTargetRoot(
-        './dist-types',
-        packageDir,
-        distTypesPath,
-      );
+      return targetPaths.resolveRoot('./dist-types', packageDir, distTypesPath);
     },
   );
 
@@ -168,17 +164,15 @@ export async function runApiExtraction({
       ? allowWarnings.some(aw => aw === packageDir || minimatch(packageDir, aw))
       : allowWarnings;
 
-    const projectFolder = cliPaths.resolveTargetRoot(packageDir);
-    const packageFolder = cliPaths.resolveTargetRoot(
-      './dist-types',
-      packageDir,
-    );
+    const projectFolder = targetPaths.resolveRoot(packageDir);
+    const packageFolder = targetPaths.resolveRoot('./dist-types', packageDir);
 
     const remainingReportFiles = new Set(
       fs.readdirSync(projectFolder).filter(
         filename =>
           // https://regex101.com/r/QDZIV0/2
           filename !== 'knip-report.md' &&
+          !filename.startsWith('cli-report') &&
           !filename.endsWith('.sql.md') &&
           // this has to temporarily match all old api report formats
           filename.match(/^.*?(api-)?report(-[^.-]+)?(.*?)\.md$/),
@@ -299,20 +293,18 @@ export async function runApiExtraction({
         showVerboseMessages: false,
         showDiagnostics: false,
         messageCallback(message) {
-          if (message.text.includes('The API report file is missing')) {
-            shouldLogInstructions = true;
-          }
-
           // Detect messages like the following being output by the generator:
           // Warning: You have changed the API signature for this project. Please copy the file "/home/runner/work/backstage/backstage/node_modules/.cache/api-extractor/backend-test-utils/report.api.md" to "report.api.md", or perform a local build (which does this automatically). See the Git repo documentation for more info.
+          // The same instruction follows "The API report file is missing." for new reports.
           if (
+            message.text.includes('The API report file is missing') ||
             message.text.includes(
               'You have changed the API signature for this project.',
             )
           ) {
             shouldLogInstructions = true;
             const match = message.text.match(
-              /Please copy the file "(.*)" to "report\.api\.md"/,
+              /Please copy the file "(.*)" to "[^"]*\.api\.md"/,
             );
             if (match) {
               conflictingFile = match[1];
@@ -362,17 +354,20 @@ export async function runApiExtraction({
           logApiReportInstructions();
 
           if (conflictingFile) {
-            console.log('');
-            console.log(
-              `The conflicting file is ${relativePath(
-                tmpDir,
-                conflictingFile,
-              )}, with the following content:`,
+            const existing = await fs
+              .readFile(extractorConfig.reportFilePath, 'utf8')
+              .catch(error => {
+                if (error.code === 'ENOENT') {
+                  return undefined;
+                }
+                throw error;
+              });
+            const expected = await fs.readFile(conflictingFile, 'utf8');
+            logReportDiff(
+              relativePath(targetPaths.rootDir, extractorConfig.reportFilePath),
+              existing,
+              expected,
             );
-            console.log('');
-
-            const content = await fs.readFile(conflictingFile, 'utf8');
-            console.log(content);
 
             logApiReportInstructions();
           }

@@ -1,31 +1,46 @@
-This is a TypeScript project structured as a monorepo using Yarn workspaces.
+See `/AGENTS.md` for full repository structure, code standards, development flow, and contribution guidelines.
 
-## Code Standards
+## Pull Request Reviews
 
-The following files contain guidelines for the project:
+When reviewing a pull request you MUST calculate a priority score between 0 and 100, where a higher score indicates higher priority. You MUST include the score as an HTML comment immediately after the `## PR Overview` heading, before any other content, using the following format:
 
-- `/STYLE.md`: guidelines for code style.
-- `/REVIEWING.md`: guidelines for pull requests.
-- `/SECURITY.md`: guidelines for security.
-- `/docs/architecture-decisions/`: contains the architecture decisions for the project.
+```markdown
+## PR Overview
 
-## Development Flow
+<!-- priority: <score> -->
+```
 
-Before any of these commands can be run, you need to run `yarn install` in the project root.
+The score MUST be calculated as a sum of the following:
 
-- Build: There is no need to build the project during development, and it is verified automatically in the CI pipeline.
-- Test: Use `yarn test --no-watch <path>` in the project root to run tests. The path can be either a single file or a directory. Always provide a path, avoid running all tests.
-- Type checking: Use `yarn tsc` in the project root to run the type checker.
-- Code formatting: Use `yarn prettier --write <path>` to format code.
-- Lint: Use `yarn lint --fix` in the project root to run the linter.
-- API reports: Before submitting a pull request with changes to any package in the workspace, run `yarn build:api-reports` in the project root to generate API reports for all packages.
+- **60% Guideline Adherence**: How well does the pull request follow the project guidelines in `/STYLE.md`, `/REVIEWING.md`, `/CONTRIBUTING.md`, and `/SECURITY.md`? A pull request that fully adheres to all guidelines scores 60 points, while one that violates multiple guidelines scores closer to 0.
 
-You MUST NOT create a release by running `yarn changesets version` or `yarn release` as part of any changes. Releases are created by separate workflows.
+- **40% Complexity**: How straightforward is the pull request? A simple bug fix or documentation update scores the full 40 points. A complex API change, new feature, or architectural modification scores closer to 0.
 
-All changes that affect the published version of packages in the `/packages` and `/plugins` directories must be accompanied by a changeset. See the guidelines in `/REVIEWING.md` for information on how to write good changesets. Changesets are stored in the `/.changeset` directory. Breaking changes must be accompanied by a `minor` version bump for packages that below version `1.0.0`, or a `major` version bump for packages that are at version `1.0.0` or higher.
+Higher priority pull requests (higher scores) are those that are both well-crafted according to project standards AND easy to review and merge quickly.
 
-Never update ESLint, Prettier, or TypeScript configuration files unless specifically requested.
+### Do NOT Review Automated PRs
 
-## Repository Structure
+Skip reviews entirely for pull requests authored by any of these accounts:
 
-See `/docs/contribute/project-structure.md` for a detailed description of the repository structure.
+- `renovate[bot]` (dependency update bot)
+- `dependabot[bot]` (dependency update bot)
+- `backstage-service` (automated Backstage service account)
+- `backstage-goalie[bot]` (automated Backstage service account)
+
+These PRs are managed through their own automated workflows and do not require code review from Copilot.
+
+### Review Guidelines
+
+When reviewing human-authored pull requests:
+
+- Check that a changeset is included for any changes to published (non-private) packages.
+- Confirm that new source files include the Apache 2.0 copyright header with the current year.
+- Confirm that existing source files have NOT had their copyright year updated.
+- Check that the PR description follows the template from `/.github/PULL_REQUEST_TEMPLATE.md`.
+- Verify that commits include `Signed-off-by` lines (DCO).
+- Check for consistent code style within the package being modified.
+- Verify tests are included for new functionality and bug fixes.
+- PRs that introduce new features or change existing behavior should include documentation updates. Documentation should be placed in [TSDoc](https://tsdoc.org) comments, the package README, or within the `/docs` folder, whichever is most appropriate.
+- Check that ESLint, Prettier, and TypeScript configs are not modified unless the PR explicitly states that as its purpose.
+- Check that release notes in `/docs/releases` are not modified unless the PR explicitly states that as its purpose.
+- Changes to the docs should follow the documentation style guide at `/docs/contribute/doc-style-guide.md`.

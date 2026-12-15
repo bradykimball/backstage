@@ -4,18 +4,31 @@ on:
   schedule:
     - cron: '*/5 * * * *'
 
+permissions: {}
+
 jobs:
   cron:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
-      - uses: backstage/actions/cron@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+      - name: Generate dependency merger token
+        id: dependency-merger-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.BACKSTAGE_DEPENDENCY_MERGER_CLIENT_ID }}
+          private-key: ${{ secrets.BACKSTAGE_DEPENDENCY_MERGER_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - uses: backstage/actions/cron@v0.7.13
         with:
           app-id: ${{ secrets.BACKSTAGE_GOALIE_APPLICATION_ID }}
           private-key: ${{ secrets.BACKSTAGE_GOALIE_PRIVATE_KEY }}
           installation-id: ${{ secrets.BACKSTAGE_GOALIE_INSTALLATION_ID }}
+          merge-token: ${{ steps.dependency-merger-token.outputs.token }}

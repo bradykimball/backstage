@@ -137,10 +137,6 @@ export interface Config {
          */
         sesConfig?: {
           /**
-           * ARN of the identity to use as the source of the email
-           */
-          sourceArn?: string;
-          /**
            * ARN of the identity to use for the "From"/sender address of the email
            */
           fromArn?: string;
@@ -165,16 +161,32 @@ export interface Config {
            */
           maxSeverity?: NotificationSeverity;
           /**
-           * A notification who's topic is in this array will not be emailed
+           * A notification with topic is in this array will not be emailed
            */
           excludedTopics?: string[];
+          /**
+           * A notification with topic in this array will be emailed. If not defined, only
+           * excludedTopics takes effect.
+           */
+          includedTopics?: string[];
         };
         /**
-         * White list of addresses to send email to
+         * Optional list of allowed email domains (exact match, case-insensitive).
+         * When set, addresses whose domain is not listed are skipped, unless the
+         * full address is present in allowlistEmailAddresses (allowlist wins).
+         */
+        allowedEmailDomains?: string[];
+        /**
+         * White list of addresses to send email to (case-insensitive). When set
+         * without allowedEmailDomains, only these addresses receive email. When
+         * allowedEmailDomains is also set, addresses on this list are still
+         * delivered even if their domain is outside the domain list.
          */
         allowlistEmailAddresses?: string[];
         /**
-         * Black list of addresses to not send email to
+         * Black list of addresses to not send email to (case-insensitive).
+         * Applied last and overrides both allowlistEmailAddresses and
+         * allowedEmailDomains.
          */
         denylistEmailAddresses?: string[];
       };

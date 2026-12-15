@@ -26,9 +26,15 @@ import {
   CacheManagerOptions,
   ttlToMilliseconds,
   CacheStoreOptions,
+  CacheStoreConnection,
+  CacheStoreConnectionObject,
+  CacheStoreConfiguration,
+  CacheStoreDeps,
+  RedisCacheStoreConfiguration,
   RedisCacheStoreOptions,
   InfinispanClientBehaviorOptions,
   InfinispanServerConfig,
+  ValkeyCacheStoreOptions,
 } from './types';
 import { InfinispanOptionsMapper } from './providers/infinispan/InfinispanOptionsMapper';
 import { durationToMilliseconds } from '@backstage/types';
@@ -37,6 +43,7 @@ import {
   InfinispanClientCacheInterface,
   InfinispanKeyvStore,
 } from './providers/infinispan/InfinispanKeyvStore';
+import type { KeyvRedisOptions, RedisClusterOptions } from '@keyv/redis';
 
 type StoreFactory = (pluginId: string, defaultTtl: number | undefined) => Keyv;
 
@@ -62,7 +69,7 @@ export class CacheManager {
 
   private readonly logger?: LoggerService;
   private readonly store: keyof CacheManager['storeFactories'];
-  private readonly connection: string;
+  private readonly connection: CacheStoreConnection;
   private readonly errorHandler: CacheManagerOptions['onError'];
   private readonly defaultTtl?: number;
   private readonly storeOptions?: CacheStoreOptions;
@@ -83,15 +90,14 @@ export class CacheManager {
     // with an in-memory cache client.
     const store = config.getOptionalString('backend.cache.store') || 'memory';
     const defaultTtlConfig = config.getOptional('backend.cache.defaultTtl');
-    const connectionString =
-      config.getOptionalString('backend.cache.connection') || '';
+    const connection = CacheManager.parseConnection(config);
     const logger = options.logger?.child({
       type: 'cacheManager',
     });
 
     if (config.has('backend.cache.useRedisSets')) {
       logger?.warn(
-        "The 'backend.cache.useRedisSets' configuration key is deprecated and no longer has any effect. The underlying '@keyv/redis' and '@keyv/valkey' libraries no longer support redis sets.",
+        "The 'backend.cache.useRedisSets' configuration key is deprecated and no longer has any effect. The redis store no longer uses redis sets, and the valkey store always runs without them.",
       );
     }
 
@@ -107,16 +113,59 @@ export class CacheManager {
     }
 
     // Read store-specific options from config
-    const storeOptions = CacheManager.parseStoreOptions(store, config, logger);
+    const storeOptions = CacheManager.parseStoreOptions(
+      { store, connection },
+      { config, logger },
+    );
 
     return new CacheManager(
       store,
-      connectionString,
+      connection,
       options.onError,
       logger,
       defaultTtl,
       storeOptions,
     );
+  }
+
+  /**
+   * Parse the connection config, which can be either a plain URL string
+   * or an object with connection options (e.g. `{ url, pingInterval }`)
+   * passed through to the underlying store client.
+   *
+   * @param config - The configuration service
+   * @returns The parsed connection config, either a string or an object depending on how it was configured
+   */
+  private static parseConnection(
+    config: RootConfigService,
+  ): CacheStoreConnection {
+    const raw = config.getOptional('backend.cache.connection');
+    const store = config.getOptionalString('backend.cache.store') || 'memory';
+
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      if (store !== 'redis') {
+        throw new Error(
+          "backend.cache.connection object form is only supported when backend.cache.store is 'redis'",
+        );
+      }
+
+      const url = (raw as { url?: unknown }).url;
+      if (typeof url !== 'string' || url.length === 0) {
+        throw new Error(
+          "backend.cache.connection object must include a non-empty 'url' string",
+        );
+      }
+
+      return raw as CacheStoreConnectionObject;
+    }
+
+    if (raw !== undefined && typeof raw !== 'string') {
+      throw new Error(
+        `backend.cache.connection must be a string or object, got ${typeof raw}`,
+      );
+    }
+
+    return config.getOptionalString('backend.cache.connection') ?? '';
   }
 
   /**
@@ -128,53 +177,50 @@ export class CacheManager {
    * @returns The parsed store options
    */
   private static parseStoreOptions(
-    store: string,
-    config: RootConfigService,
-    logger?: LoggerService,
+    config: { store: string; connection: CacheStoreConnection },
+    deps: CacheStoreDeps,
   ): CacheStoreOptions | undefined {
+    const { store, connection } = config;
     const storeConfigPath = `backend.cache.${store}`;
 
-    if (!config.has(storeConfigPath)) {
-      logger?.warn(
+    if (store !== 'memory' && !deps.config.has(storeConfigPath)) {
+      deps.logger?.warn(
         `No configuration found for cache store '${store}' at '${storeConfigPath}'.`,
       );
     }
 
-    if (store === 'redis' || store === 'valkey') {
-      return CacheManager.parseRedisOptions(
-        store,
-        storeConfigPath,
-        config,
-        logger,
-      );
+    switch (store) {
+      case 'redis':
+        return CacheManager.parseRedisOptions(
+          { storeConfigPath, connection },
+          deps,
+        );
+      case 'valkey':
+        return CacheManager.parseValkeyOptions({ storeConfigPath }, deps);
+      case 'infinispan':
+        return InfinispanOptionsMapper.parseInfinispanOptions(
+          { storeConfigPath },
+          deps,
+        );
+      default:
+        return undefined;
     }
-
-    if (store === 'infinispan') {
-      return InfinispanOptionsMapper.parseInfinispanOptions(
-        storeConfigPath,
-        config,
-        logger,
-      );
-    }
-
-    return undefined;
   }
 
   /**
    * Parse Redis-specific options from configuration.
    */
   private static parseRedisOptions(
-    store: string,
-    storeConfigPath: string,
-    config: RootConfigService,
-    logger?: LoggerService,
+    config: RedisCacheStoreConfiguration,
+    deps: CacheStoreDeps,
   ): RedisCacheStoreOptions {
     const redisOptions: RedisCacheStoreOptions = {
-      type: store as 'redis' | 'valkey',
+      type: 'redis',
     };
 
     const redisConfig =
-      config.getOptionalConfig(storeConfigPath) ?? new ConfigReader({});
+      deps.config.getOptionalConfig(config.storeConfigPath) ??
+      new ConfigReader({});
 
     redisOptions.client = {
       namespace: redisConfig.getOptionalString('client.namespace'),
@@ -191,15 +237,25 @@ export class CacheManager {
       const clusterConfig = redisConfig.getConfig('cluster');
 
       if (!clusterConfig.has('rootNodes')) {
-        logger?.warn(
+        deps.logger?.warn(
           `Redis cluster config has no 'rootNodes' key, defaulting to non-clustered mode`,
         );
         return redisOptions;
       }
 
+      // When connection is an object, merge its properties into cluster
+      // defaults so every node inherits those options (e.g. pingInterval).
+      let defaults: RedisClusterOptions['defaults'] =
+        clusterConfig.getOptional('defaults');
+
+      if (typeof config.connection === 'object') {
+        const { url: _url, ...connectionDefaults } = config.connection;
+        defaults = { ...defaults, ...connectionDefaults };
+      }
+
       redisOptions.cluster = {
         rootNodes: clusterConfig.get('rootNodes'),
-        defaults: clusterConfig.getOptional('defaults'),
+        defaults,
         minimizeConnections: clusterConfig.getOptionalBoolean(
           'minimizeConnections',
         ),
@@ -214,6 +270,53 @@ export class CacheManager {
   }
 
   /**
+   * Parse Valkey-specific options from configuration.
+   */
+  private static parseValkeyOptions(
+    config: CacheStoreConfiguration,
+    deps: CacheStoreDeps,
+  ): ValkeyCacheStoreOptions {
+    const valkeyOptions: ValkeyCacheStoreOptions = {
+      type: 'valkey',
+    };
+
+    const valkeyConfig =
+      deps.config.getOptionalConfig(config.storeConfigPath) ??
+      new ConfigReader({});
+
+    valkeyOptions.client = {
+      keyPrefix: valkeyConfig.getOptionalString('client.keyPrefix'),
+    };
+
+    if (valkeyConfig.has('cluster')) {
+      const clusterConfig = valkeyConfig.getConfig('cluster');
+
+      if (!clusterConfig.has('rootNodes')) {
+        deps.logger?.warn(
+          `Valkey cluster config has no 'rootNodes' key, defaulting to non-clustered mode`,
+        );
+        return valkeyOptions;
+      }
+
+      valkeyOptions.cluster = {
+        rootNodes: clusterConfig.get('rootNodes'),
+        options: {
+          redisOptions: clusterConfig.getOptional('defaults'),
+          scaleReads: clusterConfig.getOptionalBoolean('useReplicas')
+            ? 'slave'
+            : undefined,
+          maxRedirections: clusterConfig.getOptionalNumber(
+            'maxCommandRedirections',
+          ),
+          lazyConnect: clusterConfig.getOptionalBoolean('minimizeConnections'),
+        },
+      };
+    }
+
+    return valkeyOptions;
+  }
+
+  /**
    * Construct the full namespace based on the options and pluginId.
    *
    * @param pluginId - The plugin ID to namespace
@@ -222,13 +325,23 @@ export class CacheManager {
    */
   private static constructNamespace(
     pluginId: string,
-    storeOptions: RedisCacheStoreOptions | undefined,
+    storeOptions: RedisCacheStoreOptions | ValkeyCacheStoreOptions | undefined,
   ): string {
-    const prefix = storeOptions?.client?.namespace
-      ? `${storeOptions.client.namespace}${
-          storeOptions.client.keyPrefixSeparator ?? ':'
-        }`
-      : '';
+    let prefix: string;
+    switch (storeOptions?.type) {
+      case 'redis':
+        prefix = storeOptions?.client?.namespace
+          ? `${storeOptions.client.namespace}${
+              storeOptions.client.keyPrefixSeparator ?? ':'
+            }`
+          : '';
+        break;
+      case 'valkey':
+        prefix = storeOptions.client?.keyPrefix ?? '';
+        break;
+      default:
+        prefix = '';
+    }
 
     return `${prefix}${pluginId}`;
   }
@@ -236,7 +349,7 @@ export class CacheManager {
   /** @internal */
   constructor(
     store: string,
-    connectionString: string,
+    connection: CacheStoreConnection,
     errorHandler: CacheManagerOptions['onError'],
     logger?: LoggerService,
     defaultTtl?: number,
@@ -247,7 +360,7 @@ export class CacheManager {
     }
     this.logger = logger;
     this.store = store as keyof CacheManager['storeFactories'];
-    this.connection = connectionString;
+    this.connection = connection;
     this.errorHandler = errorHandler;
     this.defaultTtl = defaultTtl;
     this.storeOptions = storeOptions;
@@ -276,9 +389,10 @@ export class CacheManager {
   }
 
   private createRedisStoreFactory(): StoreFactory {
-    const KeyvRedis = require('@keyv/redis').default;
-    const { createCluster } = require('@keyv/redis');
-    const stores: Record<string, typeof KeyvRedis> = {};
+    const keyvRedis = require('@keyv/redis') as typeof import('@keyv/redis');
+    const KeyvRedis = keyvRedis.default;
+    const { createCluster } = keyvRedis;
+    const stores: Record<string, InstanceType<typeof KeyvRedis>> = {};
 
     return (pluginId, defaultTtl) => {
       if (this.storeOptions?.type !== 'redis') {
@@ -287,12 +401,12 @@ export class CacheManager {
         );
       }
       if (!stores[pluginId]) {
-        const redisOptions = this.storeOptions?.client || {
+        const redisOptions: KeyvRedisOptions = this.storeOptions?.client || {
           keyPrefixSeparator: ':',
         };
         if (this.storeOptions?.cluster) {
           // Create a Redis cluster
-          const cluster = createCluster(this.storeOptions?.cluster);
+          const cluster = createCluster(this.storeOptions.cluster);
           stores[pluginId] = new KeyvRedis(cluster, redisOptions);
         } else {
           // Create a regular Redis connection
@@ -317,7 +431,7 @@ export class CacheManager {
 
   private createValkeyStoreFactory(): StoreFactory {
     const KeyvValkey = require('@keyv/valkey').default;
-    const { createCluster } = require('@keyv/valkey');
+    const { Cluster } = require('iovalkey');
     const stores: Record<string, typeof KeyvValkey> = {};
 
     return (pluginId, defaultTtl) => {
@@ -327,12 +441,22 @@ export class CacheManager {
         );
       }
       if (!stores[pluginId]) {
-        const valkeyOptions = this.storeOptions?.client || {
-          keyPrefixSeparator: ':',
+        // Without redis sets the adapter prefixes every key with the namespace
+        // that Keyv hands it, which is what keeps plugins apart. In this mode
+        // the adapter's clear() runs KEYS on `namespace:<ns>*`, with no trailing
+        // separator, so it can also match plugins whose ID starts with the same
+        // text, and it is not cluster aware. CacheService has no clear(), so
+        // nothing depends on it today. Do not start relying on it.
+        const valkeyOptions = {
+          ...this.storeOptions?.client,
+          useRedisSets: false,
         };
         if (this.storeOptions?.cluster) {
-          // Create a Valkey cluster (Redis cluster under the hood)
-          const cluster = createCluster(this.storeOptions?.cluster);
+          // Create an iovalkey Cluster instance, which is the type that @keyv/valkey expects
+          const cluster = new Cluster(
+            this.storeOptions.cluster.rootNodes,
+            this.storeOptions.cluster.options,
+          );
           stores[pluginId] = new KeyvValkey(cluster, valkeyOptions);
         } else {
           // Create a regular Valkey connection

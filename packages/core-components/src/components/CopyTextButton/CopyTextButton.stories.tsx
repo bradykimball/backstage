@@ -19,6 +19,7 @@ import { CopyTextButton } from './CopyTextButton';
 export default {
   title: 'Inputs/CopyTextButton',
   component: CopyTextButton,
+  tags: ['!manifest'],
 };
 
 export const Default = () => (
@@ -45,4 +46,27 @@ export const WithAriaLabel = () => (
     text="The text to copy to clipboard"
     aria-label="This is an aria label"
   />
+);
+
+export const Variants = () => (
+  <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
+    <CopyTextButton
+      text="Primary variant text"
+      variant="primary"
+      aria-label="Copy primary"
+      tooltipText="Primary variant"
+    />
+    <CopyTextButton
+      text="Secondary variant text"
+      variant="secondary"
+      aria-label="Copy secondary"
+      tooltipText="Secondary variant"
+    />
+    <CopyTextButton
+      text="Tertiary variant text"
+      variant="tertiary"
+      aria-label="Copy tertiary"
+      tooltipText="Tertiary variant"
+    />
+  </div>
 );

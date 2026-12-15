@@ -125,13 +125,6 @@ export class ScaffolderClient implements ScaffolderApi {
   ): Promise<ScaffolderGetIntegrationsListResponse> {
     const integrations = [
       ...this.scmIntegrationsApi.azure.list(),
-      ...this.scmIntegrationsApi.bitbucket
-        .list()
-        .filter(
-          item =>
-            !this.scmIntegrationsApi.bitbucketCloud.byHost(item.config.host) &&
-            !this.scmIntegrationsApi.bitbucketServer.byHost(item.config.host),
-        ),
       ...this.scmIntegrationsApi.bitbucketCloud.list(),
       ...this.scmIntegrationsApi.bitbucketServer.list(),
       ...this.scmIntegrationsApi.gerrit.list(),
@@ -254,11 +247,18 @@ export class ScaffolderClient implements ScaffolderApi {
         params.set('after', String(Number(after)));
       }
 
+      const ctrl = new AbortController();
+
       this.discoveryApi.getBaseUrl('scaffolder').then(
         baseUrl => {
+          if (ctrl.signal.aborted) {
+            return;
+          }
+
+          const query = params.toString();
           const url = `${baseUrl}/v2/tasks/${encodeURIComponent(
             taskId,
-          )}/eventstream`;
+          )}/eventstream${query ? `?${query}` : ''}`;
 
           const processEvent = (event: any) => {
             if (event.data) {
@@ -270,10 +270,10 @@ export class ScaffolderClient implements ScaffolderApi {
             }
           };
 
-          const ctrl = new AbortController();
-          void fetchEventSource(url, {
+          fetchEventSource(url, {
             fetch: this.fetchApi.fetch,
             signal: ctrl.signal,
+            openWhenHidden: true,
             onmessage(e: EventSourceMessage) {
               if (e.event === 'log') {
                 processEvent(e);
@@ -286,15 +286,26 @@ export class ScaffolderClient implements ScaffolderApi {
               }
               processEvent(e);
             },
-            onerror(err) {
-              subscriber.error(err);
+            onclose() {
+              subscriber.error(new Error('SSE connection closed unexpectedly'));
             },
+            onerror(err) {
+              ctrl.abort();
+              subscriber.error(err);
+              throw err;
+            },
+          }).catch(() => {
+            // The throw in onerror is the documented way to stop fetchEventSource
+            // from retrying, but it also rejects this promise. The error is already
+            // forwarded via subscriber.error above, so we consume the rejection here.
           });
         },
         error => {
           subscriber.error(error);
         },
       );
+
+      return () => ctrl.abort();
     });
   }
 
@@ -381,7 +392,7 @@ export class ScaffolderClient implements ScaffolderApi {
   /**
    * {@inheritdoc ScaffolderApi.retry}
    */
-  async retry?(
+  async retry(
     taskId: string,
     options?: ScaffolderRequestOptions,
   ): Promise<{ id: string }> {
@@ -393,22 +404,28 @@ export class ScaffolderClient implements ScaffolderApi {
   /**
    * {@inheritdoc ScaffolderApi.retry}
    */
-  async autocomplete({
-    token,
-    resource,
-    provider,
-    context,
-  }: {
-    token: string;
-    provider: string;
-    resource: string;
-    context: Record<string, string>;
-  }): Promise<{ results: { title?: string; id: string }[] }> {
+  async autocomplete(
+    {
+      token,
+      resource,
+      provider,
+      context,
+    }: {
+      token: string;
+      provider: string;
+      resource: string;
+      context: Record<string, string>;
+    },
+    options?: ScaffolderRequestOptions,
+  ): Promise<{ results: { title?: string; id: string }[] }> {
     return await this.requestRequired(
-      await this.apiClient.autocomplete({
-        path: { provider, resource },
-        body: { token, context },
-      }),
+      await this.apiClient.autocomplete(
+        {
+          path: { provider, resource },
+          body: { token, context },
+        },
+        options,
+      ),
     );
   }
 

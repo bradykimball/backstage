@@ -16,7 +16,20 @@ import { ScmIntegrationRegistry } from '@backstage/integration';
 import { StorageOptions } from '@google-cloud/storage';
 import { UrlReaderService } from '@backstage/backend-plugin-api';
 import * as winston from 'winston';
-import { Writable } from 'stream';
+import { Writable } from 'node:stream';
+
+// @public
+export type ContainerRunnerPullOptions = {
+  authconfig?: {
+    username?: string;
+    password?: string;
+    auth?: string;
+    email?: string;
+    serveraddress?: string;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+};
 
 // @public
 export class DirectoryPreparer implements PreparerBase {
@@ -72,7 +85,7 @@ export class Generators implements GeneratorBuilder {
     options: {
       logger: LoggerService;
       containerRunner?: TechDocsContainerRunner;
-      customGenerator?: TechdocsGenerator;
+      customGenerator?: GeneratorBase;
     },
   ): Promise<GeneratorBuilder>;
   get(entity: Entity): GeneratorBase;
@@ -255,6 +268,10 @@ export type RemoteProtocol = 'url' | 'dir';
 export type SupportedGeneratorKey = 'techdocs' | string;
 
 // @public
+export const TECHDOCS_ENGINE_CATALOG_ANNOTATION_KEY =
+  'backstage.io/techdocs-engine';
+
+// @public
 export interface TechdocsBuildsExtensionPoint {
   // (undocumented)
   setBuildLogTransport(transport: winston.transport): void;
@@ -277,17 +294,7 @@ export interface TechDocsContainerRunner {
     envVars?: Record<string, string>;
     pullImage?: boolean;
     defaultUser?: boolean;
-    pullOptions?: {
-      authconfig?: {
-        username?: string;
-        password?: string;
-        auth?: string;
-        email?: string;
-        serveraddress?: string;
-        [key: string]: unknown;
-      };
-      [key: string]: unknown;
-    };
+    pullOptions?: ContainerRunnerPullOptions;
   }): Promise<void>;
 }
 
@@ -309,7 +316,7 @@ export class TechdocsGenerator implements GeneratorBase {
     config: Config;
     scmIntegrations: ScmIntegrationRegistry;
   });
-  static readonly defaultDockerImage = 'spotify/techdocs:v1.2.6';
+  static readonly defaultDockerImage = 'spotify/techdocs:v1.2.8';
   static fromConfig(
     config: Config,
     options: GeneratorOptions,
@@ -320,7 +327,9 @@ export class TechdocsGenerator implements GeneratorBase {
 // @public
 export interface TechdocsGeneratorExtensionPoint {
   // (undocumented)
-  setTechdocsGenerator(generator: TechdocsGenerator): void;
+  registerGenerator(key: SupportedGeneratorKey, generator: GeneratorBase): void;
+  // (undocumented)
+  setTechdocsGenerator(generator: GeneratorBase): void;
 }
 
 // @public

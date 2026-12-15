@@ -18,19 +18,49 @@ import {
   createExtensionInput,
   createFrontendPlugin,
   PageBlueprint,
-  NavItemBlueprint,
+  SubPageBlueprint,
 } from '@backstage/frontend-plugin-api';
-import {
-  convertLegacyRouteRef,
-  convertLegacyRouteRefs,
-  compatWrapper,
-} from '@backstage/core-compat-api';
 import SettingsIcon from '@material-ui/icons/Settings';
 import { settingsRouteRef } from './plugin';
 
-export * from './translation';
+import { userSettingsTranslationRef as _userSettingsTranslationRef } from './translation';
 
-const userSettingsPage = PageBlueprint.makeWithOverrides({
+/**
+ * @alpha
+ * @deprecated Import from `@backstage/plugin-user-settings` instead.
+ */
+export const userSettingsTranslationRef = _userSettingsTranslationRef;
+
+const userSettingsPage = PageBlueprint.make({
+  params: {
+    path: '/settings',
+    routeRef: settingsRouteRef,
+    title: 'Settings',
+    icon: <SettingsIcon fontSize="inherit" />,
+  },
+});
+
+const generalSettingsPage = SubPageBlueprint.make({
+  name: 'general',
+  params: {
+    path: 'general',
+    title: 'General',
+    loader: async () => {
+      const [m, { Content }] = await Promise.all([
+        import('./components/General'),
+        import('@backstage/core-components'),
+      ]);
+      return (
+        <Content>
+          <m.UserSettingsGeneral />
+        </Content>
+      );
+    },
+  },
+});
+
+const authProvidersSettingsPage = SubPageBlueprint.makeWithOverrides({
+  name: 'auth-providers',
   inputs: {
     providerSettings: createExtensionInput([coreExtensionData.reactElement], {
       singleton: true,
@@ -39,28 +69,43 @@ const userSettingsPage = PageBlueprint.makeWithOverrides({
   },
   factory(originalFactory, { inputs }) {
     return originalFactory({
-      path: '/settings',
-      routeRef: convertLegacyRouteRef(settingsRouteRef),
-      loader: () =>
-        import('./components/SettingsPage').then(m =>
-          compatWrapper(
-            <m.SettingsPage
+      path: 'auth-providers',
+      title: 'Authentication Providers',
+      loader: async () => {
+        const [m, { Content }] = await Promise.all([
+          import('./components/AuthProviders'),
+          import('@backstage/core-components'),
+        ]);
+        return (
+          <Content>
+            <m.UserSettingsAuthProviders
               providerSettings={inputs.providerSettings?.get(
                 coreExtensionData.reactElement,
               )}
-            />,
-          ),
-        ),
+            />
+          </Content>
+        );
+      },
     });
   },
 });
 
-/** @alpha */
-export const settingsNavItem = NavItemBlueprint.make({
+const featureFlagsSettingsPage = SubPageBlueprint.make({
+  name: 'feature-flags',
   params: {
-    routeRef: convertLegacyRouteRef(settingsRouteRef),
-    title: 'Settings',
-    icon: SettingsIcon,
+    path: 'feature-flags',
+    title: 'Feature Flags',
+    loader: async () => {
+      const [m, { Content }] = await Promise.all([
+        import('./components/FeatureFlags'),
+        import('@backstage/core-components'),
+      ]);
+      return (
+        <Content>
+          <m.UserSettingsFeatureFlags />
+        </Content>
+      );
+    },
   },
 });
 
@@ -69,9 +114,16 @@ export const settingsNavItem = NavItemBlueprint.make({
  */
 export default createFrontendPlugin({
   pluginId: 'user-settings',
+  title: 'Settings',
+  icon: <SettingsIcon fontSize="inherit" />,
   info: { packageJson: () => import('../package.json') },
-  extensions: [userSettingsPage, settingsNavItem],
-  routes: convertLegacyRouteRefs({
+  extensions: [
+    userSettingsPage,
+    generalSettingsPage,
+    authProvidersSettingsPage,
+    featureFlagsSettingsPage,
+  ],
+  routes: {
     root: settingsRouteRef,
-  }),
+  },
 });

@@ -14,14 +14,20 @@
  * limitations under the License.
  */
 
+import { LoggerService } from '@backstage/backend-plugin-api';
 import { InputError } from '@backstage/errors';
 import {
   GitLabIntegration,
   ScmIntegrationRegistry,
 } from '@backstage/integration';
-import { Gitlab, GroupSchema } from '@gitbeaker/rest';
-import { z } from 'zod';
+import { Gitlab, GroupSchema, RepositoryTreeSchema } from '@gitbeaker/rest';
+import { z } from 'zod/v3';
 import commonGitlabConfig from './commonGitlabConfig';
+
+import { SerializedFile } from '@backstage/plugin-scaffolder-node';
+
+import { createHash } from 'node:crypto';
+import path from 'node:path';
 
 export const parseRepoHost = (repoUrl: string): string => {
   let parsed;
@@ -38,6 +44,7 @@ export const parseRepoHost = (repoUrl: string): string => {
 export const getToken = (
   config: z.infer<typeof commonGitlabConfig>,
   integrations: ScmIntegrationRegistry,
+  requireScmUserCredentials = false,
 ): { token: string; integrationConfig: GitLabIntegration } => {
   const host = parseRepoHost(config.repoUrl);
   const integrationConfig = integrations.gitlab.byHost(host);
@@ -45,6 +52,12 @@ export const getToken = (
   if (!integrationConfig) {
     throw new InputError(
       `No matching integration configuration for host ${host}, please check your integrations config`,
+    );
+  }
+
+  if (requireScmUserCredentials && !config.token) {
+    throw new InputError(
+      `No user credentials provided for host ${host}, but scaffolder.requireScmUserCredentials is enabled`,
     );
   }
 
@@ -90,13 +103,20 @@ export function getClient(props: {
   host: string;
   token?: string;
   integrations: ScmIntegrationRegistry;
+  requireScmUserCredentials?: boolean;
 }): InstanceType<typeof Gitlab> {
-  const { host, token, integrations } = props;
+  const { host, token, integrations, requireScmUserCredentials } = props;
   const integrationConfig = integrations.gitlab.byHost(host);
 
   if (!integrationConfig) {
     throw new InputError(
       `No matching integration configuration for host ${host}, please check your integrations config`,
+    );
+  }
+
+  if (requireScmUserCredentials && !token) {
+    throw new InputError(
+      `No user credentials provided for host ${host}, but scaffolder.requireScmUserCredentials is enabled`,
     );
   }
 
@@ -149,7 +169,7 @@ export async function getTopLevelParentGroup(
 
 export async function checkEpicScope(
   client: InstanceType<typeof Gitlab>,
-  projectId: number,
+  projectId: number | string,
   epicId: number,
 ) {
   try {
@@ -157,7 +177,7 @@ export async function checkEpicScope(
     const project = await client.Projects.show(projectId);
     if (!project) {
       throw new InputError(
-        `Project with id ${projectId} not found. Check your GitLab instance.`,
+        `Project ${projectId} not found. Check your GitLab instance.`,
       );
     }
     const topParentGroup = await getTopLevelParentGroup(
@@ -183,4 +203,100 @@ export async function checkEpicScope(
   } catch (error: any) {
     throw new InputError(`Could not find epic scope: ${error.message}`);
   }
+}
+
+function computeSha256(file: SerializedFile): string {
+  const hash = createHash('sha256');
+  hash.update(file.content);
+  return hash.digest('hex');
+}
+
+/**
+ * The hash a repository uses for its object ids, derived from the width of one of them. Git's
+ * default object format is sha1; repositories created with `--object-format=sha256` use sha256.
+ */
+function blobIdAlgorithm(id: unknown): 'sha1' | 'sha256' | undefined {
+  if (typeof id !== 'string') return undefined;
+  if (/^[0-9a-f]{40}$/.test(id)) return 'sha1';
+  if (/^[0-9a-f]{64}$/.test(id)) return 'sha256';
+  return undefined;
+}
+
+/** A file's git object id: hash of `blob <byte length>\0` followed by its contents. */
+function computeGitBlobId(
+  file: SerializedFile,
+  algorithm: 'sha1' | 'sha256',
+): string {
+  const hash = createHash(algorithm);
+  hash.update(`blob ${file.content.length}\0`);
+  hash.update(file.content);
+  return hash.digest('hex');
+}
+
+export async function getFileAction(
+  fileInfo: { file: SerializedFile; targetPath?: string },
+  target: { repoID: string; branch: string },
+  api: InstanceType<typeof Gitlab>,
+  logger: LoggerService,
+  remoteFiles: RepositoryTreeSchema[] | undefined,
+  defaultCommitAction:
+    | 'create'
+    | 'delete'
+    | 'update'
+    | 'skip'
+    | 'auto' = 'auto',
+): Promise<'create' | 'delete' | 'update' | 'skip'> {
+  if (defaultCommitAction === 'auto') {
+    const filePath = path.join(fileInfo.targetPath ?? '', fileInfo.file.path);
+
+    if (!remoteFiles) {
+      try {
+        const targetFile = await api.RepositoryFiles.show(
+          target.repoID,
+          filePath,
+          target.branch,
+        );
+        return computeSha256(fileInfo.file) === targetFile.content_sha256
+          ? 'skip'
+          : 'update';
+      } catch (error) {
+        if (error.cause?.response?.status === 404) {
+          return 'create';
+        }
+        throw error;
+      }
+    }
+
+    const remoteFile = remoteFiles?.find(entry => entry.path === filePath);
+
+    if (remoteFile) {
+      // The tree listing already carries every blob's object id, so an unchanged file can be
+      // recognised without fetching its contents. Fall through to the request below only if
+      // the id isn't one we can compare against.
+      const algorithm = blobIdAlgorithm(remoteFile.id);
+      if (algorithm) {
+        return computeGitBlobId(fileInfo.file, algorithm) === remoteFile.id
+          ? 'skip'
+          : 'update';
+      }
+
+      try {
+        const targetFile = await api.RepositoryFiles.show(
+          target.repoID,
+          filePath,
+          target.branch,
+        );
+        if (computeSha256(fileInfo.file) === targetFile.content_sha256) {
+          return 'skip';
+        }
+      } catch (error) {
+        logger.warn(
+          `Unable to retrieve detailed information for remote file ${filePath}`,
+        );
+      }
+      return 'update';
+    }
+    return 'create';
+  }
+  return defaultCommitAction;
 }

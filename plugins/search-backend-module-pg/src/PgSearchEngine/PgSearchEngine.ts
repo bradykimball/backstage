@@ -26,7 +26,7 @@ import {
   DatabaseStore,
   PgSearchQuery,
 } from '../database';
-import { v4 as uuid } from 'uuid';
+import { randomUUID as uuid } from 'node:crypto';
 import { Config } from '@backstage/config';
 import { DatabaseService, LoggerService } from '@backstage/backend-plugin-api';
 
@@ -269,7 +269,12 @@ export class PgSearchEngine implements SearchEngine {
       }),
     );
 
-    return { results, nextPageCursor, previousPageCursor };
+    return {
+      results,
+      numberOfResults: rows.length > 0 ? parseInt(rows[0].total_count, 10) : 0,
+      nextPageCursor,
+      previousPageCursor,
+    };
   }
 }
 

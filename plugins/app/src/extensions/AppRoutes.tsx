@@ -14,13 +14,23 @@
  * limitations under the License.
  */
 
+import { Suspense, type ComponentType, type ReactNode } from 'react';
+import { z } from 'zod/v4';
 import {
   createExtension,
   coreExtensionData,
   createExtensionInput,
   NotFoundErrorPage,
+  ErrorDisplay,
+  routeResolutionApiRef,
+  useApi,
+  coreApis,
 } from '@backstage/frontend-plugin-api';
-import { useRoutes } from 'react-router-dom';
+import { AppRouteSwitch, useAppHistoryLocation } from '@internal/frontend';
+
+function PageSuspense(props: { children: ReactNode }) {
+  return <Suspense fallback={null}>{props.children}</Suspense>;
+}
 
 export const AppRoutes = createExtension({
   name: 'routes',
@@ -32,31 +42,51 @@ export const AppRoutes = createExtension({
       coreExtensionData.reactElement,
     ]),
   },
-  output: [coreExtensionData.reactElement],
-  factory({ inputs }) {
-    const Routes = () => {
-      const element = useRoutes([
-        ...inputs.routes.map(route => {
-          const routePath = route.get(coreExtensionData.routePath);
-
-          return {
-            path:
-              routePath === '/'
-                ? routePath
-                : `${routePath.replace(/\/$/, '')}/*`,
-
-            element: route.get(coreExtensionData.reactElement),
-          };
+  configSchema: {
+    redirects: z
+      .array(
+        z.object({
+          from: z.string(),
+          to: z.string(),
         }),
-        {
-          path: '*',
-          element: <NotFoundErrorPage />,
-        },
-      ]);
+      )
+      .optional(),
+  },
+  output: [coreExtensionData.reactElement],
+  factory({ inputs, config }) {
+    const redirects = config.redirects ?? [];
 
-      return element;
+    const pages = new Map<string, ComponentType>();
+    for (const route of inputs.routes) {
+      const element = route.get(coreExtensionData.reactElement);
+      pages.set(route.node.spec.id, () => (
+        <PageSuspense>{element}</PageSuspense>
+      ));
+    }
+
+    const RoutesElement = () => {
+      const history = useApi(coreApis.appHistory);
+      const routes = useApi(routeResolutionApiRef);
+      const location = useAppHistoryLocation(history)!;
+
+      return (
+        <AppRouteSwitch
+          history={history}
+          matches={routes.resolvePath({ pathname: location.pathname }).matches}
+          pages={pages}
+          redirects={redirects}
+          fallback={<NotFoundErrorPage />}
+          errorFallback={({ error, resetError, match }) => (
+            <ErrorDisplay
+              plugin={match.node.spec.plugin}
+              error={error}
+              resetError={resetError}
+            />
+          )}
+        />
+      );
     };
 
-    return [coreExtensionData.reactElement(<Routes />)];
+    return [coreExtensionData.reactElement(<RoutesElement />)];
   },
 });

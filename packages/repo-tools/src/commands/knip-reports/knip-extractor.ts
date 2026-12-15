@@ -13,13 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { paths as cliPaths } from '../../lib/paths';
+import { targetPaths } from '@backstage/cli-common';
 import pLimit from 'p-limit';
-import os from 'os';
-import { relative as relativePath, resolve as resolvePath } from 'path';
+import os from 'node:os';
+import { relative as relativePath, resolve as resolvePath } from 'node:path';
 import fs from 'fs-extra';
 import type { KnipConfig } from 'knip';
 import { createBinRunner } from '../util';
+import { logReportDiff } from '../api-reports/common';
 
 interface KnipExtractionOptions {
   packageDirs: string[];
@@ -58,7 +59,7 @@ async function generateKnipConfig({ knipConfigPath }: KnipConfigOptions) {
     workspaces: {
       '.': {},
       '{packages,plugins}/*': {
-        entry: ['dev/index.{ts,tsx}', 'src/index.{ts,tsx}'],
+        entry: ['dev/**/*.{ts,tsx}', 'src/index.{ts,tsx}'],
         ignore: [
           '.eslintrc.js',
           'config.d.ts',
@@ -100,9 +101,9 @@ async function handlePackage({
 }: KnipPackageOptions) {
   console.log(`## Processing ${packageDir}`);
 
-  const fullDir = cliPaths.resolveTargetRoot(packageDir);
+  const fullDir = targetPaths.resolveRoot(packageDir);
   const reportPath = resolvePath(fullDir, 'knip-report.md');
-  const run = createBinRunner(cliPaths.targetRoot, '');
+  const run = createBinRunner(targetPaths.rootDir, '');
 
   let report = await run(
     `${knipDir}/knip.js`,
@@ -145,20 +146,13 @@ async function handlePackage({
     } else {
       logKnipReportInstructions();
 
-      if (existingReport) {
-        console.log('');
-        console.log(
-          `The conflicting file is ${relativePath(
-            cliPaths.targetRoot,
-            reportPath,
-          )}, expecting the following content:`,
-        );
-        console.log('');
+      logReportDiff(
+        relativePath(targetPaths.rootDir, reportPath),
+        existingReport,
+        report,
+      );
 
-        console.log(report);
-
-        logKnipReportInstructions();
-      }
+      logKnipReportInstructions();
       throw new Error(`Knip report changed for ${packageDir}, `);
     }
   }
@@ -168,8 +162,8 @@ export async function runKnipReports({
   packageDirs,
   isLocalBuild,
 }: KnipExtractionOptions) {
-  const knipDir = cliPaths.resolveTargetRoot('./node_modules/knip/bin/');
-  const knipConfigPath = cliPaths.resolveTargetRoot('./knip.json');
+  const knipDir = targetPaths.resolveRoot('./node_modules/knip/bin/');
+  const knipConfigPath = targetPaths.resolveRoot('./knip.json');
   const limiter = pLimit(os.cpus().length);
 
   await generateKnipConfig({ knipConfigPath });

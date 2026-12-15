@@ -16,9 +16,12 @@
 
 import { renderHook } from '@testing-library/react';
 import { useAnalytics } from './useAnalytics';
-import { useApi } from '../apis';
+import { useApi } from '../apis/system/useApi';
 
-jest.mock('../apis');
+jest.mock('../apis/system/useApi', () => ({
+  ...jest.requireActual('../apis/system/useApi'),
+  useApi: jest.fn(),
+}));
 
 const mocked = (f: Function) => f as jest.Mock;
 

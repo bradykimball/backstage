@@ -14,17 +14,45 @@
  * limitations under the License.
  */
 
-@layer tokens, base, components, utilities;
+@layer tokens, base, components, theme, utilities;
 
 @layer components {
+  .bui-TableWrapper {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .bui-TableResizableContainer {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .bui-TableScrollContainer {
+    overflow: auto;
+    flex: 1;
+    min-height: 0;
+  }
+
   .bui-Table {
+    /* Establishes containing block for react-aria's absolutely positioned hidden checkbox inputs, preventing them from escaping to a distant ancestor and creating phantom scroll height. */
+    position: relative;
     width: 100%;
     caption-side: bottom;
     border-collapse: collapse;
+    table-layout: fixed;
+    transition: opacity 0.2s ease-in-out;
+
+    &[data-stale='true'],
+    &[data-ispending='true'] {
+      opacity: 0.6;
+    }
   }
 
   .bui-TableHeader {
-    border-bottom: 1px solid var(--bui-border);
+    border-bottom: 1px solid var(--bui-border-2);
     transition: color 0.2s ease-in-out;
   }
 
@@ -32,13 +60,12 @@
     text-align: left;
     padding: var(--bui-space-3);
     font-size: var(--bui-font-size-3);
+    line-height: 1.15;
     color: var(--bui-fg-primary);
+  }
 
-    &:hover {
-      .bui-TableHeadSortButton {
-        opacity: 1;
-      }
-    }
+  .bui-TableHeadSelection {
+    width: 40px;
   }
 
   .bui-TableHeadContent {
@@ -46,6 +73,13 @@
     flex-direction: row;
     align-items: center;
     gap: var(--bui-space-1);
+  }
+
+  .bui-TableHeadLabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
   }
 
   .bui-TableHeadSortButton {
@@ -58,17 +92,16 @@
     transition: opacity 0.1s ease-in-out;
     color: var(--bui-fg-secondary);
 
+    .bui-TableHead:hover &,
+    [data-sort-direction='ascending'] &,
+    [data-sort-direction='descending'] & {
+      opacity: 1;
+    }
+
     & svg {
       transition: transform 0.1s ease-in-out;
     }
-
-    &[data-sort-order='asc'] svg {
-      opacity: 1;
-      transform: rotate(0);
-    }
-
-    &[data-sort-order='desc'] svg {
-      opacity: 1;
+    [data-sort-direction='descending'] & svg {
       transform: rotate(180deg);
     }
   }
@@ -78,33 +111,110 @@
   }
 
   .bui-TableRow {
-    border-bottom: 1px solid var(--bui-border);
+    border-bottom: 1px solid var(--bui-border-2);
     transition: color 0.2s ease-in-out;
+    cursor: default;
 
+    &:hover {
+      background-color: var(--bui-bg-neutral-1-hover);
+    }
+
+    &[data-selected] {
+      background-color: var(--bui-bg-neutral-1-pressed);
+    }
+
+    &[data-pressed] {
+      background-color: var(--bui-bg-neutral-1-pressed);
+    }
+
+    &[data-on-bg='neutral-1'] {
+      &:hover {
+        background-color: var(--bui-bg-neutral-2-hover);
+      }
+
+      &[data-selected] {
+        background-color: var(--bui-bg-neutral-2-pressed);
+      }
+
+      &[data-pressed] {
+        background-color: var(--bui-bg-neutral-2-pressed);
+      }
+
+      &[data-disabled] {
+        background-color: var(--bui-bg-neutral-2-disabled);
+      }
+    }
+
+    &[data-on-bg='neutral-2'] {
+      &:hover {
+        background-color: var(--bui-bg-neutral-3-hover);
+      }
+
+      &[data-selected] {
+        background-color: var(--bui-bg-neutral-3-pressed);
+      }
+
+      &[data-pressed] {
+        background-color: var(--bui-bg-neutral-3-pressed);
+      }
+
+      &[data-disabled] {
+        background-color: var(--bui-bg-neutral-3-disabled);
+      }
+    }
+
+    &[data-on-bg='neutral-3'] {
+      &:hover {
+        background-color: var(--bui-bg-neutral-4-hover);
+      }
+
+      &[data-selected] {
+        background-color: var(--bui-bg-neutral-4-pressed);
+      }
+
+      &[data-pressed] {
+        background-color: var(--bui-bg-neutral-4-pressed);
+      }
+
+      &[data-disabled] {
+        background-color: var(--bui-bg-neutral-4-disabled);
+      }
+    }
+
+    &[data-href],
+    &[data-selection-mode],
     &[data-react-aria-pressable='true'] {
       cursor: pointer;
     }
-  }
 
-  .bui-TableBody .bui-TableRow:hover {
-    background-color: var(--bui-gray-2);
-  }
-
-  .bui-TableCell {
-    padding: var(--bui-space-3);
-    font-size: var(--bui-font-size-3);
+    &[data-disabled] {
+      background-color: var(--bui-bg-neutral-1-disabled);
+      cursor: not-allowed;
+    }
   }
 
   .bui-TableCell {
     padding: var(--bui-space-3);
     font-size: var(--bui-font-size-3);
+    font-family: var(--bui-font-regular);
+    font-weight: var(--bui-font-weight-regular);
+    line-height: 1.15;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .bui-TableCellSelection {
+    width: 40px;
   }
 
   .bui-TableCellContentWrapper {
-    display: inline-flex;
+    display: flex;
     flex-direction: row;
     align-items: center;
     gap: var(--bui-space-2);
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
   }
 
   .bui-TableCellIcon,
@@ -118,6 +228,15 @@
     display: flex;
     flex-direction: column;
     gap: var(--bui-space-0_5);
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    max-width: 100%;
+  }
+
+  .bui-TableCellContent > * {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .bui-TableCellProfile {
@@ -125,40 +244,5 @@
     flex-direction: row;
     gap: var(--bui-space-2);
     align-items: center;
-  }
-
-  .bui-TableCellProfileAvatar {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    vertical-align: middle;
-    border-radius: 100%;
-    user-select: none;
-    font-weight: 500;
-    color: var(--bui-fg-primary);
-    background-color: var(--bui-bg-surface-2);
-    font-size: 1rem;
-    line-height: 1;
-    overflow: hidden;
-    height: 1.25rem;
-    width: 1.25rem;
-  }
-
-  .bui-TableCellProfileAvatarImage {
-    object-fit: cover;
-    height: 100%;
-    width: 100%;
-  }
-
-  .bui-TableCellProfileAvatarFallback {
-    align-items: center;
-    display: flex;
-    justify-content: center;
-    height: 100%;
-    width: 100%;
-    font-size: var(--bui-font-size-2);
-    font-weight: var(--bui-font-weight-regular);
-    box-shadow: inset 0 0 0 1px var(--bui-border);
-    border-radius: var(--bui-radius-full);
   }
 }

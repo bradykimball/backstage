@@ -21,9 +21,10 @@ import {
   SignJWT,
 } from 'jose';
 import { cloneDeep } from 'lodash';
-import { rest } from 'msw';
+import { registerMswTestHooks } from '@backstage/backend-test-utils';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { v4 as uuid } from 'uuid';
+import { randomUUID as uuid } from 'node:crypto';
 
 import { DefaultIdentityClient } from './DefaultIdentityClient';
 import { IdentityApiGetIdentityRequest } from './IdentityApi';
@@ -39,13 +40,17 @@ interface AnyJWK extends Record<string, string> {
 // Simplified copy of TokenFactory in @backstage/plugin-auth-backend
 class FakeTokenFactory {
   private readonly keys = new Array<AnyJWK>();
+  private readonly algorithm: string;
 
   constructor(
     private readonly options: {
       issuer: string;
       keyDurationSeconds: number;
+      algorithm?: string;
     },
-  ) {}
+  ) {
+    this.algorithm = options.algorithm ?? 'ES256';
+  }
 
   async issueToken(params: {
     claims: {
@@ -53,10 +58,11 @@ class FakeTokenFactory {
       ent?: string[];
     };
   }): Promise<string> {
-    const pair = await generateKeyPair('ES256');
+    const pair = await generateKeyPair(this.algorithm);
     const publicKey = await exportJWK(pair.publicKey);
     const kid = uuid();
     publicKey.kid = kid;
+    publicKey.alg = this.algorithm;
     this.keys.push(publicKey as AnyJWK);
 
     const iss = this.options.issuer;
@@ -67,7 +73,7 @@ class FakeTokenFactory {
     const exp = iat + this.options.keyDurationSeconds;
 
     return new SignJWT({ iss, sub, aud, iat, exp, ent, kid })
-      .setProtectedHeader({ alg: 'ES256', ent: ent, kid: kid })
+      .setProtectedHeader({ alg: this.algorithm, ent: ent, kid: kid })
       .setIssuer(iss)
       .setAudience(aud)
       .setSubject(sub)
@@ -102,9 +108,7 @@ describe('DefaultIdentityClient', () => {
   let factory: FakeTokenFactory;
   const keyDurationSeconds = 5;
 
-  beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
-  afterAll(() => server.close());
-  afterEach(() => server.resetHandlers());
+  registerMswTestHooks(server);
 
   beforeEach(() => {
     client = DefaultIdentityClient.create({ discovery, issuer: mockBaseUrl });
@@ -117,13 +121,10 @@ describe('DefaultIdentityClient', () => {
   describe('identity client configuration', () => {
     beforeEach(() => {
       server.use(
-        rest.get(
-          `${mockBaseUrl}/.well-known/jwks.json`,
-          async (_, res, ctx) => {
-            const keys = await factory.listPublicKeys();
-            return res(ctx.json(keys));
-          },
-        ),
+        http.get(`${mockBaseUrl}/.well-known/jwks.json`, async () => {
+          const keys = await factory.listPublicKeys();
+          return HttpResponse.json(keys);
+        }),
       );
     });
 
@@ -173,18 +174,47 @@ describe('DefaultIdentityClient', () => {
         async () => await identityClient.authenticate(token),
       ).rejects.toThrow();
     });
+
+    it('should authenticate tokens signed with ML-DSA-65', async () => {
+      const algorithm = 'ML-DSA-65';
+      const mlDsaFactory = new FakeTokenFactory({
+        issuer: mockBaseUrl,
+        keyDurationSeconds,
+        algorithm,
+      });
+      server.use(
+        http.get(`${mockBaseUrl}/.well-known/jwks.json`, async () => {
+          const keys = await mlDsaFactory.listPublicKeys();
+          return HttpResponse.json(keys);
+        }),
+      );
+
+      const identityClient = DefaultIdentityClient.create({
+        discovery,
+        issuer: mockBaseUrl,
+        algorithms: [algorithm],
+      });
+
+      const token = await mlDsaFactory.issueToken({ claims: { sub: 'foo' } });
+      expect(decodeProtectedHeader(token).alg).toBe(algorithm);
+      await expect(identityClient.authenticate(token)).resolves.toEqual({
+        token,
+        identity: {
+          type: 'user',
+          userEntityRef: 'foo',
+          ownershipEntityRefs: [],
+        },
+      });
+    });
   });
 
   describe('authenticate', () => {
     beforeEach(() => {
       server.use(
-        rest.get(
-          `${mockBaseUrl}/.well-known/jwks.json`,
-          async (_, res, ctx) => {
-            const keys = await factory.listPublicKeys();
-            return res(ctx.json(keys));
-          },
-        ),
+        http.get(`${mockBaseUrl}/.well-known/jwks.json`, async () => {
+          const keys = await factory.listPublicKeys();
+          return HttpResponse.json(keys);
+        }),
       );
     });
 
@@ -322,12 +352,9 @@ describe('DefaultIdentityClient', () => {
       // Only return the key from a single token
       const singleKey = cloneDeep(await factory.listPublicKeys());
       server.use(
-        rest.get(
-          `${mockBaseUrl}/.well-known/jwks.json`,
-          async (_, res, ctx) => {
-            return res(ctx.json(singleKey));
-          },
-        ),
+        http.get(`${mockBaseUrl}/.well-known/jwks.json`, async () => {
+          return HttpResponse.json(singleKey);
+        }),
       );
       // Update the discovery endpoint to point to a new URL
       discovery.getBaseUrl = async () => {
@@ -338,10 +365,10 @@ describe('DefaultIdentityClient', () => {
       };
       let calledUpdatedEndpoint = false;
       server.use(
-        rest.get(`${updatedURL}/.well-known/jwks.json`, async (_, res, ctx) => {
+        http.get(`${updatedURL}/.well-known/jwks.json`, async () => {
           const keys = await factory.listPublicKeys();
           calledUpdatedEndpoint = true;
-          return res(ctx.json(keys));
+          return HttpResponse.json(keys);
         }),
       );
       // Advance time
@@ -372,13 +399,10 @@ describe('DefaultIdentityClient', () => {
   describe('getIdentity', () => {
     beforeEach(() => {
       server.use(
-        rest.get(
-          `${mockBaseUrl}/.well-known/jwks.json`,
-          async (_, res, ctx) => {
-            const keys = await factory.listPublicKeys();
-            return res(ctx.json(keys));
-          },
-        ),
+        http.get(`${mockBaseUrl}/.well-known/jwks.json`, async () => {
+          const keys = await factory.listPublicKeys();
+          return HttpResponse.json(keys);
+        }),
       );
     });
 

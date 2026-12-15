@@ -19,16 +19,33 @@
 const visitImports = require('../lib/visitImports');
 const getPackages = require('../lib/getPackages');
 const minimatch = require('minimatch');
+const path = require('node:path');
 
 /** @typedef {import('../lib/getPackages.js').ExtendedPackage} ExtendedPackage */
 
 /**
+ * Matches against the path relative to the package directory, so that
+ * directories above the package, such as a checkout under a dot-directory,
+ * do not affect the result. The absolute path is still tried so that
+ * existing patterns that refer to the location of the package keep working.
+ *
  * @param {string} pattern
  * @param {string} filePath
+ * @param {string} packageDir
  * @returns {boolean}
  */
-const matchesPattern = (pattern, filePath) => {
-  return new minimatch.Minimatch(pattern).match(filePath);
+const matchesPattern = (pattern, filePath, packageDir) => {
+  const matcher = new minimatch.Minimatch(pattern);
+  const relativePath = path
+    .relative(packageDir, filePath)
+    .split(path.sep)
+    .join('/');
+  // A negated pattern matches when the path does not match its positive form,
+  // so it must hold for both paths to keep the result of a plain match.
+  if (matcher.negate) {
+    return matcher.match(relativePath) && matcher.match(filePath);
+  }
+  return matcher.match(relativePath) || matcher.match(filePath);
 };
 
 const roleRules = [
@@ -127,8 +144,12 @@ module.exports = {
     const includePatterns = options.includedFiles || ['**/src/**'];
 
     if (
-      !includePatterns.some(pattern => matchesPattern(pattern, filePath)) ||
-      excludePatterns.some(pattern => matchesPattern(pattern, filePath))
+      !includePatterns.some(pattern =>
+        matchesPattern(pattern, filePath, pkg.dir),
+      ) ||
+      excludePatterns.some(pattern =>
+        matchesPattern(pattern, filePath, pkg.dir),
+      )
     ) {
       return {};
     }
@@ -173,6 +194,7 @@ module.exports = {
             !ignoreTargetPackages.includes(targetName),
         )
       ) {
+        /** @type {import('eslint').Rule.SuggestionReportDescriptor[]} */
         const suggest = [];
 
         if (
@@ -187,9 +209,9 @@ module.exports = {
               sourcePackage: sourceName,
               sourceRole: sourceRole,
             },
-            /** @param {import('eslint').Rule.RuleFixer} _fixer */
-            fix(_fixer) {
+            fix() {
               // Not a fixable case, just give a suggestion to change plugin id
+              return null;
             },
           });
           suggest.push({
@@ -197,7 +219,6 @@ module.exports = {
             data: {
               targetPackage: targetName,
             },
-            /** @param {import('eslint').Rule.RuleFixer} fixer */
             fix(fixer) {
               const source = context.sourceCode;
               const nodeSource = source.getText(imp.node);
@@ -210,7 +231,6 @@ module.exports = {
             data: {
               targetPackage: targetName,
             },
-            /** @param {import('eslint').Rule.RuleFixer} fixer */
             fix(fixer) {
               const source = context.sourceCode;
               const nodeSource = source.getText(imp.node);
@@ -228,7 +248,6 @@ module.exports = {
             data: {
               targetPackage: targetName,
             },
-            /** @param {import('eslint').Rule.RuleFixer} fixer */
             fix(fixer) {
               const source = context.sourceCode;
               const nodeSource = source.getText(imp.node);
@@ -241,7 +260,6 @@ module.exports = {
             data: {
               targetPackage: targetName,
             },
-            /** @param {import('eslint').Rule.RuleFixer} fixer */
             fix(fixer) {
               const source = context.sourceCode;
               const nodeSource = source.getText(imp.node);
@@ -252,9 +270,9 @@ module.exports = {
         } else {
           suggest.push({
             messageId: 'removeImport',
-            /** @param {import('eslint').Rule.RuleFixer} _fixer */
-            fix(_fixer) {
-              // Not a fixable case, just give a suggestion to remove the import
+            fix() {
+              // Not a fixable case, just give a suggestion to change plugin id
+              return null;
             },
           });
         }

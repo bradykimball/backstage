@@ -15,7 +15,7 @@
  */
 
 import { registerMswTestHooks } from '@backstage/test-utils';
-import { rest } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import {
   DEFAULTS,
@@ -29,7 +29,7 @@ const validBackstageToken =
 
 describe('ProxiedSignInIdentity', () => {
   describe('tokenToExpiry', () => {
-    beforeEach(() => jest.useFakeTimers());
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick'] }));
     afterEach(() => jest.useRealTimers());
 
     it('handles undefined', async () => {
@@ -53,10 +53,31 @@ describe('ProxiedSignInIdentity', () => {
         new Date(new Date(Date.now() + DEFAULTS.defaultTokenExpiryMillis)),
       );
     });
+
+    it('handles a token with a url-safe base64 encoded payload', async () => {
+      const exp = 1641216199;
+      const [header, _b, signature] = validBackstageToken.split('.');
+      // The `note` value is chosen so that the standard base64 encoding of the
+      // payload contains url-unsafe characters, which a real-world JWT encodes
+      // using the base64url alphabet ('-' and '_') without padding.
+      const standardBase64 = window.btoa(
+        JSON.stringify({ exp, note: '???>>>' }),
+      );
+      expect(standardBase64).toMatch(/[+/]/);
+      const urlSafePayload = standardBase64
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const token = `${header}.${urlSafePayload}.${signature}`;
+
+      expect(tokenToExpiry(token)).toEqual(
+        new Date(exp * 1000 - DEFAULTS.tokenExpiryMarginMillis),
+      );
+    });
   });
 
   describe('ProxiedSignInIdentity', () => {
-    beforeEach(() => jest.useFakeTimers());
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick'] }));
     afterEach(() => jest.useRealTimers());
 
     const worker = setupServer();
@@ -105,12 +126,8 @@ describe('ProxiedSignInIdentity', () => {
       }
       worker.events.on('request:match', serverCalled);
       worker.use(
-        rest.get('http://example.com/api/auth/foo/refresh', (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json(makeToken()),
-          ),
+        http.get('http://example.com/api/auth/foo/refresh', () =>
+          HttpResponse.json(makeToken()),
         ),
       );
 
@@ -181,18 +198,14 @@ describe('ProxiedSignInIdentity', () => {
     it('handles headers passed as a promise', async () => {
       let req1: Request;
       const getBaseUrl = jest.fn();
-      const serverCalled = jest.fn().mockImplementation(req => {
-        req1 = req;
+      const serverCalled = jest.fn().mockImplementation(({ request }) => {
+        req1 = request;
       });
 
       worker.events.on('request:match', serverCalled);
       worker.use(
-        rest.get('http://example.com/api/auth/foo/refresh', (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json(dummySessionResponse),
-          ),
+        http.get('http://example.com/api/auth/foo/refresh', () =>
+          HttpResponse.json(dummySessionResponse),
         ),
       );
 
@@ -221,18 +234,14 @@ describe('ProxiedSignInIdentity', () => {
     it('handles headers passed as an object', async () => {
       let req1: Request;
       const getBaseUrl = jest.fn();
-      const serverCalled = jest.fn().mockImplementation(req => {
-        req1 = req;
+      const serverCalled = jest.fn().mockImplementation(({ request }) => {
+        req1 = request;
       });
 
       worker.events.on('request:match', serverCalled);
       worker.use(
-        rest.get('http://example.com/api/auth/foo/refresh', (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json(dummySessionResponse),
-          ),
+        http.get('http://example.com/api/auth/foo/refresh', () =>
+          HttpResponse.json(dummySessionResponse),
         ),
       );
 
@@ -259,18 +268,14 @@ describe('ProxiedSignInIdentity', () => {
     it('handles headers passed as a function', async () => {
       let req1: Request;
       const getBaseUrl = jest.fn();
-      const serverCalled = jest.fn().mockImplementation(req => {
-        req1 = req;
+      const serverCalled = jest.fn().mockImplementation(({ request }) => {
+        req1 = request;
       });
 
       worker.events.on('request:match', serverCalled);
       worker.use(
-        rest.get('http://example.com/api/auth/foo/refresh', (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json(dummySessionResponse),
-          ),
+        http.get('http://example.com/api/auth/foo/refresh', () =>
+          HttpResponse.json(dummySessionResponse),
         ),
       );
 

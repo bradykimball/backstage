@@ -69,6 +69,53 @@ you will not have any catalog entities loaded. See [Catalog Configuration](https
 for how to add locations, or copy the catalog locations from the [create-app template](https://github.com/backstage/backstage/blob/master/packages/create-app/templates/default-app/app-config.yaml.hbs)
 to get up and running quickly.
 
+## Migrating removed processors
+
+`CodeOwnersProcessor` and `AnnotateScmSlugEntityProcessor` are no longer exported
+by this package. Use the corresponding community modules to retain their behavior:
+
+- `CodeOwnersProcessor`: [`@backstage-community/plugin-catalog-backend-module-codeowners`](https://github.com/backstage/community-plugins/tree/main/workspaces/catalog/plugins/catalog-backend-module-codeowners)
+- `AnnotateScmSlugEntityProcessor`: [`@backstage-community/plugin-catalog-backend-module-annotate-scm-slug`](https://github.com/backstage/community-plugins/tree/main/workspaces/catalog/plugins/catalog-backend-module-annotate-scm-slug)
+
+Install the module you need in your backend package and register it with
+`backend.add(import('<module-package>'))`. Remove your custom registration of the
+old processor to avoid registering it twice. If you need to configure a processor
+explicitly, follow the replacement module's documentation.
+
+## Upgrading large installations
+
+Internal publication bookkeeping adds a nullable generation column without
+rewriting existing entities. PostgreSQL builds its index concurrently, but still
+scans the entire catalog table, even when every generation is null.
+
+The metadata transaction has a five-second lock-wait timeout. If it expires,
+startup fails and must retry; repeated failures can cause deployment restart
+loops. The concurrent index phase has no imposed timeout and can wait on long
+transactions elsewhere in the database, including other plugins using separate
+schemas. It may exceed deployment startup deadlines.
+
+Large installations can prepare the column and index out of band before
+starting the upgraded service. Use the catalog plugin's schema, inspect for an
+existing or invalid index first, and run these commands outside a transaction:
+
+```sql
+ALTER TABLE final_entities ADD COLUMN IF NOT EXISTS generation bigint;
+CREATE INDEX CONCURRENTLY final_entities_generation_idx
+  ON final_entities (generation) INCLUDE (entity_ref)
+  WHERE generation IS NOT NULL;
+```
+
+The migration preserves an existing valid index and repairs an invalid one left
+by an interrupted build. Reruns do not reset the generation counter. Reversing
+the migration discards this bookkeeping, not entity or search contents.
+
+This does not expose a change-feed API or track deletions. On PostgreSQL,
+generations are assigned by a database trigger, so writes from older instances
+during a rolling upgrade are tracked too. On SQLite and MySQL, older instances
+can overwrite content while retaining a previously assigned generation. A
+non-null generation is therefore not proof of complete change tracking. Any future feed needs an explicit rollout activation boundary
+and initial synchronization strategy.
+
 ## Development
 
 This backend plugin can be started in a standalone mode from directly in this
@@ -86,52 +133,6 @@ yarn start
 
 This will launch both frontend and backend in the same window, populated with
 some example entities.
-
-## Audit Events
-
-The Catalog backend emits audit events for various operations. Events are grouped logically by `eventId`, with `subEventId` providing further distinction within an operation group.
-
-**Entity Events:**
-
-- **`entity-fetch`**: Retrieves entities.
-- **Note:** By default, "low" severity audit events like `entity-fetch` aren't logged because they map to the "debug" level, while Backstage defaults to "info" level logging. To see `entity-fetch` events, update your `app-config.yaml` by setting `backend.auditor.severityLogLevelMappings.low: info`. See the [Auditor Service documentation](https://backstage.io/docs/backend-system/core-services/auditor/#severity-levels-and-default-mappings) for details on severity mappings.
-
-  Filter on `queryType`.
-
-  - **`all`**: Fetching all entities. (GET `/entities`)
-  - **`by-id`**: Fetching a single entity using its UID. (GET `/entities/by-uid/:uid`)
-  - **`by-name`**: Fetching a single entity using its kind, namespace, and name. (GET `/entities/by-name/:kind/:namespace/:name`)
-  - **`by-query`**: Fetching multiple entities using a filter query. (GET `/entities/by-query`)
-  - **`by-refs`**: Fetching a batch of entities by their entity refs. (POST `/entities/by-refs`)
-  - **`ancestry`**: Fetching the ancestry of an entity. (GET `/entities/by-name/:kind/:namespace/:name/ancestry`)
-
-- **`entity-mutate`**: Modifies entities.
-
-  Filter on `actionType`.
-
-  - **`delete`**: Deleting a single entity. Note: this will not be a permanent deletion and the entity will be restored if the parent location is still present in the catalog. (DELETE `/entities/by-uid/:uid`)
-  - **`refresh`**: Scheduling an entity refresh. (POST `/entities/refresh`)
-
-- **`entity-validate`**: Validates an entity. (POST `/entities/validate`)
-
-- **`entity-facets`**: Retrieves entity facets. (GET `/entity-facets`)
-
-**Location Events:**
-
-- **`location-fetch`**: Retrieves locations.
-
-  Filter on `actionType`.
-
-  - **`all`**: Fetching all locations. (GET `/locations`)
-  - **`by-id`**: Fetching a single location by ID. (GET `/locations/:id`)
-  - **`by-entity`**: Fetching locations associated with an entity ref. (GET `/locations/by-entity`)
-
-- **`location-mutate`**: Modifies locations.
-
-  - **`create`**: Creating a new location. (POST `/locations`)
-  - **`delete`**: Deleting a location and its associated entities. (DELETE `/locations/:id`)
-
-- **`location-analyze`**: Analyzes a location. (POST `/locations/analyze`)
 
 ## Links
 

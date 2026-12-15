@@ -190,6 +190,26 @@ describe('defaultScmResolveUrl', () => {
     );
   });
 
+  it('works for object storage bases with delimiters in object names', () => {
+    // The owner and name components hold object names for these providers,
+    // and they never reach request URLs through link resolution
+    expect(
+      defaultScmResolveUrl({
+        url: '/other.yaml',
+        base: 'https://bucket.s3.us-east-1.amazonaws.com/a%23b/catalog-info.yaml',
+      }),
+    ).toBe(
+      'https://bucket.s3.us-east-1.amazonaws.com/a%23b/catalog-info.yaml/other.yaml',
+    );
+
+    expect(
+      defaultScmResolveUrl({
+        url: '/d.yaml',
+        base: 'https://storage.cloud.google.com/bucket/c%23.yaml',
+      }),
+    ).toBe('https://storage.cloud.google.com/bucket/c%23.yaml/d.yaml');
+  });
+
   it('works for files in the repo root', () => {
     expect(
       defaultScmResolveUrl({

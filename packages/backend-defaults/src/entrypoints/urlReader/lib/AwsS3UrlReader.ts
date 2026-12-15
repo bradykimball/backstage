@@ -25,6 +25,7 @@ import {
 } from '@backstage/backend-plugin-api';
 import { ReaderFactory, ReadTreeResponseFactory } from './types';
 import {
+  AwsCredentialProvider,
   AwsCredentialsManager,
   DefaultAwsCredentialsManager,
 } from '@backstage/integration-aws-node';
@@ -33,11 +34,7 @@ import {
   ScmIntegrations,
   AwsS3IntegrationConfig,
 } from '@backstage/integration';
-import {
-  assertError,
-  ForwardedError,
-  NotModifiedError,
-} from '@backstage/errors';
+import { toError, ForwardedError, NotModifiedError } from '@backstage/errors';
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
 import { AwsCredentialIdentityProvider } from '@aws-sdk/types';
 import {
@@ -49,61 +46,51 @@ import {
 } from '@aws-sdk/client-s3';
 import { AbortController } from '@aws-sdk/abort-controller';
 import { ReadUrlResponseFactory } from './ReadUrlResponseFactory';
-import { Readable } from 'stream';
-import { relative } from 'path/posix';
+import { Readable } from 'node:stream';
+import { relative } from 'node:path/posix';
+import { hasDotPathSegments, isUrlPathWithoutDotSegments } from './util';
 
 export const DEFAULT_REGION = 'us-east-1';
 
 /**
- * Path style URLs: https://s3.(region).amazonaws.com/(bucket)/(key)
- * The region can also be on the old form: https://s3-(region).amazonaws.com/(bucket)/(key)
- * Virtual hosted style URLs: https://(bucket).s3.(region).amazonaws.com/(key)
- * See https://docs.aws.amazon.com/AmazonS3/latest/userguide/VirtualHosting.html#path-style-access
+ * Standard AWS S3 URLs:
+ *   Path style:           https://s3.(region).amazonaws.com/(bucket)/(key)
+ *   Path style (old):     https://s3-(region).amazonaws.com/(bucket)/(key)
+ *   Virtual hosted style: https://(bucket).s3.(region).amazonaws.com/(key)
+ *
+ * AWS PrivateLink (VPC endpoint) S3 URLs:
+ *   https://(bucket).bucket.(vpce-id).s3.(region).vpce.amazonaws.com/(key)
+ *
+ * Both forms may have an optional .cn suffix for China regions.
+ *
+ * See https://docs.aws.amazon.com/AmazonS3/latest/userguide/VirtualHosting.html
+ * See https://docs.aws.amazon.com/AmazonS3/latest/userguide/privatelink-interface-endpoints.html
  */
+
+const STANDARD_AWS_HOST_RE =
+  /^(?:(?<bucket>[a-z0-9.-]+)\.)?s3(?:[.-](?<region>[a-z0-9-]+))?\.amazonaws\.com(?:\.cn)?$/;
+
+const VPC_ENDPOINT_HOST_RE =
+  /^(?<bucket>[a-z0-9.-]+)\.bucket\.(?<vpceId>vpce-[a-z0-9-]+)\.s3[.-](?<region>[a-z0-9-]+)\.vpce\.amazonaws\.com(?:\.cn)?$/;
+
 export function parseUrl(
   url: string,
   config: AwsS3IntegrationConfig,
 ): { path: string; bucket: string; region: string } {
-  const parsedUrl = new URL(url);
+  if (!isUrlPathWithoutDotSegments(url)) {
+    throw new Error(`Invalid AWS S3 URL ${url}`);
+  }
 
-  /**
-   * Removes the leading '/' from the pathname to be processed
-   * as a parameter by AWS S3 SDK getObject method.
-   */
-  const pathname = parsedUrl.pathname.substring(1);
+  const parsedUrl = new URL(url);
+  const pathname = parsedUrl.pathname
+    .substring(1)
+    .split('/')
+    .map(decodeURIComponent)
+    .join('/');
   const host = parsedUrl.host;
 
-  // Treat Amazon hosted separately because it has special region logic
-  if (config.host === 'amazonaws.com' || config.host === 'amazonaws.com.cn') {
-    const match = host.match(
-      /^(?:([a-z0-9.-]+)\.)?s3(?:[.-]([a-z0-9-]+))?\.amazonaws\.com(\.cn)?$/,
-    );
-    if (!match) {
-      throw new Error(`Invalid AWS S3 URL ${url}`);
-    }
-
-    const [, hostBucket, hostRegion] = match;
-
-    if (config.s3ForcePathStyle || !hostBucket) {
-      const slashIndex = pathname.indexOf('/');
-      if (slashIndex < 0) {
-        throw new Error(
-          `Invalid path-style AWS S3 URL ${url}, does not contain bucket in the path`,
-        );
-      }
-
-      return {
-        path: pathname.substring(slashIndex + 1),
-        bucket: pathname.substring(0, slashIndex),
-        region: hostRegion ?? DEFAULT_REGION,
-      };
-    }
-
-    return {
-      path: pathname,
-      bucket: hostBucket,
-      region: hostRegion ?? DEFAULT_REGION,
-    };
+  if (isAmazonHost(config.host)) {
+    return parseAmazonUrl(url, host, pathname, config);
   }
 
   const usePathStyle =
@@ -128,6 +115,65 @@ export function parseUrl(
     path: pathname,
     bucket: host.substring(0, host.length - config.host.length - 1),
     region: DEFAULT_REGION,
+  };
+}
+
+function isAmazonHost(host: string): boolean {
+  return (
+    host === 'amazonaws.com' ||
+    host === 'amazonaws.com.cn' ||
+    host.endsWith('.amazonaws.com') ||
+    host.endsWith('.amazonaws.com.cn')
+  );
+}
+
+function parseAmazonUrl(
+  url: string,
+  host: string,
+  pathname: string,
+  config: AwsS3IntegrationConfig,
+): { path: string; bucket: string; region: string } {
+  // Try VPC PrivateLink format first (more specific pattern)
+  const vpcMatch = host.match(VPC_ENDPOINT_HOST_RE);
+  if (vpcMatch?.groups) {
+    if (config.s3ForcePathStyle) {
+      throw new Error(
+        `Invalid AWS S3 URL ${url} - path style access is not supported for VPC endpoint URLs`,
+      );
+    }
+    return {
+      path: pathname,
+      bucket: vpcMatch.groups.bucket,
+      region: vpcMatch.groups.region,
+    };
+  }
+
+  // Try standard AWS S3 format
+  const stdMatch = host.match(STANDARD_AWS_HOST_RE);
+  if (!stdMatch?.groups) {
+    throw new Error(`Invalid AWS S3 URL ${url}`);
+  }
+
+  const { bucket: hostBucket, region: hostRegion } = stdMatch.groups;
+
+  if (config.s3ForcePathStyle || !hostBucket) {
+    const slashIndex = pathname.indexOf('/');
+    if (slashIndex < 0) {
+      throw new Error(
+        `Invalid path-style AWS S3 URL ${url}, does not contain bucket in the path`,
+      );
+    }
+    return {
+      path: pathname.substring(slashIndex + 1),
+      bucket: pathname.substring(0, slashIndex),
+      region: hostRegion ?? DEFAULT_REGION,
+    };
+  }
+
+  return {
+    path: pathname,
+    bucket: hostBucket,
+    region: hostRegion ?? DEFAULT_REGION,
   };
 }
 
@@ -198,21 +244,59 @@ export class AwsS3UrlReader implements UrlReaderService {
 
     const accessKeyId = integration.config.accessKeyId;
     const secretAccessKey = integration.config.secretAccessKey;
-    let explicitCredentials: AwsCredentialIdentityProvider;
+    const roleArn = integration.config.roleArn;
+
     if (accessKeyId && secretAccessKey) {
-      explicitCredentials = AwsS3UrlReader.buildStaticCredentials(
+      const explicitCredentials = AwsS3UrlReader.buildStaticCredentials(
         accessKeyId,
         secretAccessKey,
       );
-    } else {
-      explicitCredentials = (await credsManager.getCredentialProvider())
-        .sdkCredentialProvider;
+      if (roleArn) {
+        return fromTemporaryCredentials({
+          masterCredentials: explicitCredentials,
+          params: {
+            RoleSessionName: 'backstage-aws-s3-url-reader',
+            RoleArn: roleArn,
+            ExternalId: integration.config.externalId,
+          },
+          clientConfig: { region },
+        });
+      }
+      return explicitCredentials;
     }
 
-    const roleArn = integration.config.roleArn;
     if (roleArn) {
+      let accountProvider: AwsCredentialProvider | undefined;
+      try {
+        accountProvider = await credsManager.getCredentialProvider({
+          arn: roleArn,
+        });
+      } catch {
+        // No account-specific config for this ARN; fall back to default credentials
+      }
+
+      // The account config may already assume this exact role, for example
+      // through a web identity token file. Assuming the role again using its
+      // own credentials would require the role to trust itself, so use the
+      // credentials directly instead.
+      //
+      // This is skipped when an external ID is configured. An external ID is
+      // a condition that the role's trust policy can require, and it is only
+      // checked when calling AssumeRole. Reusing the account credentials
+      // would never send it, silently bypassing a check that was explicitly
+      // asked for, so the role is assumed again with the external ID instead.
+      if (
+        accountProvider?.roleArn === roleArn &&
+        !integration.config.externalId
+      ) {
+        return accountProvider.sdkCredentialProvider;
+      }
+
+      const masterCredentials =
+        accountProvider?.sdkCredentialProvider ??
+        (await credsManager.getCredentialProvider()).sdkCredentialProvider;
       return fromTemporaryCredentials({
-        masterCredentials: explicitCredentials,
+        masterCredentials,
         params: {
           RoleSessionName: 'backstage-aws-s3-url-reader',
           RoleArn: roleArn,
@@ -222,7 +306,7 @@ export class AwsS3UrlReader implements UrlReaderService {
       });
     }
 
-    return explicitCredentials;
+    return (await credsManager.getCredentialProvider()).sdkCredentialProvider;
   }
 
   private async buildS3Client(
@@ -350,6 +434,9 @@ export class AwsS3UrlReader implements UrlReaderService {
       } while (continuationToken);
 
       for (let i = 0; i < allObjects.length; i++) {
+        if (hasDotPathSegments(String(allObjects[i]))) {
+          continue;
+        }
         const getObjectCommand = new GetObjectCommand({
           Bucket: bucket,
           Key: String(allObjects[i]),
@@ -395,8 +482,8 @@ export class AwsS3UrlReader implements UrlReaderService {
         ],
         etag: data.etag ?? '',
       };
-    } catch (error) {
-      assertError(error);
+    } catch (e) {
+      const error = toError(e);
       if (error.name === 'NotFoundError') {
         return {
           files: [],

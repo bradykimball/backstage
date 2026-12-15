@@ -14,11 +14,16 @@
  * limitations under the License.
  */
 
-import { GroupEntity, UserEntity } from '@backstage/catalog-model';
-import { SearchEntry } from 'ldapjs';
-import merge from 'lodash/merge';
+import { ConfigReader } from '@backstage/config';
+import { createDeferred } from '@backstage/types';
+import { Entry, SearchResult } from 'ldapts';
 import { LdapClient } from './client';
-import { GroupConfig, UserConfig, VendorConfig } from './config';
+import {
+  GroupConfig,
+  readProviderConfigs,
+  UserConfig,
+  VendorConfig,
+} from './config';
 import {
   LDAP_DN_ANNOTATION,
   LDAP_RDN_ANNOTATION,
@@ -28,76 +33,42 @@ import {
   defaultGroupTransformer,
   defaultUserTransformer,
   readLdapGroups,
+  readLdapOrg,
   readLdapUsers,
-  resolveRelations,
 } from './read';
-import { RecursivePartial } from './util';
 import {
   ActiveDirectoryVendor,
   DefaultLdapVendor,
   FreeIpaVendor,
+  GoogleLdapVendor,
 } from './vendors';
-
-function user(data: RecursivePartial<UserEntity>): UserEntity {
-  return merge(
-    {},
-    {
-      apiVersion: 'backstage.io/v1alpha1',
-      kind: 'User',
-      metadata: { name: 'name' },
-      spec: { profile: {}, memberOf: [] },
-    } as UserEntity,
-    data,
-  );
-}
-
-function group(data: RecursivePartial<GroupEntity>): GroupEntity {
-  return merge(
-    {},
-    {
-      apiVersion: 'backstage.io/v1alpha1',
-      kind: 'Group',
-      metadata: { name: 'name' },
-      spec: { type: 'type', children: [] },
-    } as GroupEntity,
-    data,
-  );
-}
-
-function searchEntry(
-  attributes: Record<string, string[] | Buffer[]>,
-): SearchEntry {
-  return {
-    raw: Object.entries(attributes).reduce((obj, [key, values]) => {
-      obj[key] = values;
-      return obj;
-    }, {} as any),
-  } as any;
-}
 
 describe('readLdapUsers', () => {
   const client: jest.Mocked<LdapClient> = {
-    searchStreaming: jest.fn(),
+    search: jest.fn(),
     getVendor: jest.fn(),
   } as any;
 
   afterEach(() => jest.resetAllMocks());
 
   it('transfers all attributes from a default ldap vendor', async () => {
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: 'uid-value',
+        description: 'description-value',
+        cn: 'cn-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        entryDN: 'dn-value',
+        entryUUID: 'uuid-value',
+      },
+    ];
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          entryDN: ['dn-value'],
-          entryUUID: ['uuid-value'],
-        }),
-      );
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: UserConfig[] = [
       {
@@ -142,20 +113,23 @@ describe('readLdapUsers', () => {
   });
 
   it('override default vendor configs', async () => {
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: 'uid-value',
+        description: 'description-value',
+        cn: 'cn-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        customDN: 'dn-value',
+        customUUID: 'uuid-value',
+      },
+    ];
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          customDN: ['dn-value'],
-          customUUID: ['uuid-value'],
-        }),
-      );
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: UserConfig[] = [
       {
@@ -211,25 +185,23 @@ describe('readLdapUsers', () => {
   });
 
   it('should allow skipping memberOf', async () => {
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: ['uid-value'],
+        description: ['description-value'],
+        cn: ['cn-value'],
+        mail: ['mail-value'],
+        avatarUrl: ['avatarUrl-value'],
+        memberOf: ['x', 'y', 'z'],
+        customDN: ['dn-value'],
+        customUUID: ['uuid-value'],
+      },
+    ];
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(searchEntry({ memberOf: ['x', 'y', 'z'] }));
-    });
-
-    client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          customDN: ['dn-value'],
-          customUUID: ['uuid-value'],
-        }),
-      );
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: UserConfig[] = [
       {
@@ -257,26 +229,90 @@ describe('readLdapUsers', () => {
     expect(userMemberOf.size).toBe(0);
   });
 
+  it('transfers all attributes from Google', async () => {
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: 'uid-value',
+        cn: 'cn-value',
+        mail: 'email-value',
+        description: 'description-value',
+        entryUuid: 'uid-value',
+        memberOf: ['x', 'y', 'z'],
+      },
+    ];
+
+    client.getVendor.mockResolvedValue(GoogleLdapVendor);
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
+    });
+    const config: UserConfig[] = [
+      {
+        dn: 'ddd',
+        options: {},
+        map: {
+          rdn: 'uid',
+          name: 'uid',
+          description: 'description',
+          displayName: 'cn',
+          email: 'mail',
+          memberOf: 'memberOf',
+        },
+      },
+    ];
+
+    const { users, userMemberOf } = await readLdapUsers(client, config, {});
+
+    expect(users).toEqual([
+      expect.objectContaining({
+        metadata: {
+          name: 'uid-value',
+          description: 'description-value',
+          annotations: {
+            [LDAP_DN_ANNOTATION]: 'dn-value',
+            [LDAP_RDN_ANNOTATION]: 'uid-value',
+            [LDAP_UUID_ANNOTATION]: 'uid-value',
+          },
+        },
+        spec: {
+          profile: {
+            displayName: 'cn-value',
+            email: 'email-value',
+          },
+          memberOf: [],
+        },
+      }),
+    ]);
+
+    expect(userMemberOf).toEqual(
+      new Map([['dn-value', new Set(['x', 'y', 'z'])]]),
+    );
+  });
+
   it('transfers all attributes from Microsoft Active Directory', async () => {
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: 'uid-value',
+        description: ['description-value'],
+        cn: ['cn-value'],
+        mail: ['mail-value'],
+        avatarUrl: ['avatarUrl-value'],
+        memberOf: ['x', 'y', 'z'],
+        distinguishedName: ['dn-value'],
+        objectGUID: [
+          Buffer.from([
+            68, 2, 125, 190, 209, 0, 94, 73, 133, 33, 230, 174, 234, 195, 160,
+            152,
+          ]),
+        ],
+      },
+    ];
     client.getVendor.mockResolvedValue(ActiveDirectoryVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          distinguishedName: ['dn-value'],
-          objectGUID: [
-            Buffer.from([
-              68, 2, 125, 190, 209, 0, 94, 73, 133, 33, 230, 174, 234, 195, 160,
-              152,
-            ]),
-          ],
-        }),
-      );
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: UserConfig[] = [
       {
@@ -321,20 +357,22 @@ describe('readLdapUsers', () => {
   });
 
   it('transfers all attributes from FreeIPA', async () => {
+    const searchEntries: Entry[] = [
+      {
+        uid: 'uid-value',
+        description: ['description-value'],
+        cn: ['cn-value'],
+        mail: ['mail-value'],
+        avatarUrl: ['avatarUrl-value'],
+        memberOf: ['x', 'y', 'z'],
+        dn: 'dn-value',
+        ipaUniqueID: ['uuid-value'],
+      },
+    ];
     client.getVendor.mockResolvedValue(FreeIpaVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          dn: ['dn-value'],
-          ipaUniqueID: ['uuid-value'],
-        }),
-      );
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: UserConfig[] = [
       {
@@ -380,21 +418,25 @@ describe('readLdapUsers', () => {
 
   it('transfers all attributes from for vendorDN case sensitivity', async () => {
     const vendor = DefaultLdapVendor;
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-VALUE',
+        uid: ['uid-value'],
+        description: ['description-value'],
+        cn: ['cn-value'],
+        mail: ['mail-value'],
+        avatarUrl: ['avatarUrl-value'],
+        memberOf: ['x', 'Y', 'z'],
+        entryDN: ['dn-VALUE'],
+        entryUUID: ['uuid-value'],
+      },
+    ];
     client.getVendor.mockResolvedValue(vendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'Y', 'z'],
-          entryDN: ['dn-VALUE'],
-          entryUUID: ['uuid-value'],
-        }),
-      );
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
+
     const config: UserConfig[] = [
       {
         dn: 'ddd',
@@ -436,23 +478,28 @@ describe('readLdapUsers', () => {
       new Map([['dn-VALUE', new Set(['x', 'Y', 'z'])]]),
     );
   });
+
   it('fails to transfer all attributes from for due case sensitivity', async () => {
     const vendor = DefaultLdapVendor;
-    client.getVendor.mockResolvedValue(vendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'Y', 'z'],
-          entryDN: ['dn-VALUE'],
-          entryUUID: ['uuid-value'],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-VALUE',
+        uid: ['uid-value'],
+        description: ['description-value'],
+        cn: ['cn-value'],
+        mail: ['mail-value'],
+        avatarUrl: ['avatarUrl-value'],
+        memberOf: ['x', 'Y', 'z'],
+        entryDN: ['dn-VALUE'],
+        entryUUID: ['uuid-value'],
+      },
+    ];
+    client.getVendor.mockResolvedValue(ActiveDirectoryVendor);
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
+
     const config: UserConfig[] = [
       {
         dn: 'ddd',
@@ -498,19 +545,22 @@ describe('readLdapUsers', () => {
 
   it('can process a list of UserConfigs', async () => {
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          uid: ['uid-value'],
-          description: ['description-value'],
-          cn: ['cn-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          entryDN: ['dn-value'],
-          entryUUID: ['uuid-value'],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: 'uid-value',
+        description: 'description-value',
+        cn: 'cn-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        entryDN: 'dn-value',
+        entryUUID: 'uuid-value',
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: UserConfig[] = [
       {
@@ -550,9 +600,49 @@ describe('readLdapUsers', () => {
   });
 });
 
+describe('Google group defaults', () => {
+  it('requests and maps the Google UUID attribute for groups', async () => {
+    const config = readProviderConfigs(
+      new ConfigReader({
+        catalog: {
+          providers: {
+            ldapOrg: {
+              default: {
+                target: 'ldap://example.com',
+                users: { dn: 'ou=users' },
+                groups: { dn: 'ou=groups' },
+              },
+            },
+          },
+        },
+      }),
+    )[0];
+    const googleClient: jest.Mocked<LdapClient> = {
+      search: jest.fn().mockResolvedValue({
+        searchEntries: [
+          { dn: 'cn=team', uid: 'google-uid', cn: 'team' } as Entry,
+        ],
+        searchReferences: [],
+      }),
+      getVendor: jest.fn().mockResolvedValue(GoogleLdapVendor),
+    } as any;
+
+    const { groups } = await readLdapGroups(
+      googleClient,
+      config.groups,
+      undefined,
+    );
+
+    expect(config.groups[0].options.attributes).toContain('uid');
+    expect(groups[0].metadata.annotations?.[LDAP_UUID_ANNOTATION]).toBe(
+      'google-uid',
+    );
+  });
+});
+
 describe('readLdapGroups', () => {
   const client: jest.Mocked<LdapClient> = {
-    searchStreaming: jest.fn(),
+    search: jest.fn(),
     getVendor: jest.fn(),
   } as any;
 
@@ -560,20 +650,23 @@ describe('readLdapGroups', () => {
 
   it('transfers all attributes from a default ldap vendor', async () => {
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          cn: ['cn-value'],
-          description: ['description-value'],
-          tt: ['type-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          member: ['e', 'f', 'g'],
-          entryDN: ['dn-value'],
-          entryUUID: ['uuid-value'],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        cn: 'cn-value',
+        description: 'description-value',
+        tt: 'type-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        member: ['e', 'f', 'g'],
+        entryDN: 'dn-value',
+        entryUUID: 'uuid-value',
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: GroupConfig[] = [
       {
@@ -627,27 +720,94 @@ describe('readLdapGroups', () => {
     );
   });
 
+  it('transfers all attributes from Google', async () => {
+    client.getVendor.mockResolvedValue(GoogleLdapVendor);
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        uid: 'uid-value',
+        cn: 'cn-value',
+        mail: 'email-value',
+        tt: 'type-value',
+        description: 'description-value',
+        entryUuid: 'uid-value',
+        member: ['e', 'f', 'g'],
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
+    });
+    const config: GroupConfig[] = [
+      {
+        dn: 'ddd',
+        options: {},
+        map: {
+          rdn: 'uid',
+          name: 'uid',
+          description: 'description',
+          displayName: 'cn',
+          email: 'mail',
+          type: 'tt',
+          members: 'member',
+          memberOf: 'memberOf',
+        },
+      },
+    ];
+    const { groups, groupMember, groupMemberOf } = await readLdapGroups(
+      client,
+      config,
+      {},
+    );
+    expect(groups).toEqual([
+      expect.objectContaining({
+        metadata: {
+          name: 'uid-value',
+          description: 'description-value',
+          annotations: {
+            [LDAP_DN_ANNOTATION]: 'dn-value',
+            [LDAP_RDN_ANNOTATION]: 'uid-value',
+            [LDAP_UUID_ANNOTATION]: 'uid-value',
+          },
+        },
+        spec: {
+          type: 'type-value',
+          profile: {
+            displayName: 'cn-value',
+            email: 'email-value',
+          },
+          children: [],
+        },
+      }),
+    ]);
+    expect(groupMember).toEqual(
+      new Map([['dn-value', new Set(['e', 'f', 'g'])]]),
+    );
+    expect(groupMemberOf).toEqual(new Map([['dn-value', new Set()]]));
+  });
+
   it('transfers all attributes from Microsoft Active Directory', async () => {
     client.getVendor.mockResolvedValue(ActiveDirectoryVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          cn: ['cn-value'],
-          description: ['description-value'],
-          tt: ['type-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          member: ['e', 'f', 'g'],
-          distinguishedName: ['dn-value'],
-          objectGUID: [
-            Buffer.from([
-              68, 2, 125, 190, 209, 0, 94, 73, 133, 33, 230, 174, 234, 195, 160,
-              152,
-            ]),
-          ],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        cn: 'cn-value',
+        description: 'description-value',
+        tt: 'type-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        member: ['e', 'f', 'g'],
+        distinguishedName: 'dn-value',
+        objectGUID: Buffer.from([
+          68, 2, 125, 190, 209, 0, 94, 73, 133, 33, 230, 174, 234, 195, 160,
+          152,
+        ]),
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: GroupConfig[] = [
       {
@@ -703,20 +863,23 @@ describe('readLdapGroups', () => {
 
   it('override default vendor configs', async () => {
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          cn: ['cn-value'],
-          description: ['description-value'],
-          tt: ['type-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          member: ['e', 'f', 'g'],
-          customDN: ['dn-value'],
-          customUUID: ['uuid-value'],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        cn: 'cn-value',
+        description: 'description-value',
+        tt: 'type-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        member: ['e', 'f', 'g'],
+        customDN: 'dn-value',
+        customUUID: 'uuid-value',
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: GroupConfig[] = [
       {
@@ -778,20 +941,23 @@ describe('readLdapGroups', () => {
 
   it('should allow skipping members', async () => {
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          cn: ['cn-value'],
-          description: ['description-value'],
-          tt: ['type-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          member: ['e', 'f', 'g'],
-          customDN: ['dn-value'],
-          customUUID: ['uuid-value'],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        cn: 'cn-value',
+        description: 'description-value',
+        tt: 'type-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        member: ['e', 'f', 'g'],
+        customDN: 'dn-value',
+        customUUID: 'uuid-value',
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: GroupConfig[] = [
       {
@@ -823,20 +989,23 @@ describe('readLdapGroups', () => {
 
   it('can process a list of GroupConfigs', async () => {
     client.getVendor.mockResolvedValue(DefaultLdapVendor);
-    client.searchStreaming.mockImplementation(async (_dn, _opts, fn) => {
-      await fn(
-        searchEntry({
-          cn: ['cn-value'],
-          description: ['description-value'],
-          tt: ['type-value'],
-          mail: ['mail-value'],
-          avatarUrl: ['avatarUrl-value'],
-          memberOf: ['x', 'y', 'z'],
-          member: ['e', 'f', 'g'],
-          entryDN: ['dn-value'],
-          entryUUID: ['uuid-value'],
-        }),
-      );
+    const searchEntries: Entry[] = [
+      {
+        dn: 'dn-value',
+        cn: 'cn-value',
+        description: 'description-value',
+        tt: 'type-value',
+        mail: 'mail-value',
+        avatarUrl: 'avatarUrl-value',
+        memberOf: ['x', 'y', 'z'],
+        member: ['e', 'f', 'g'],
+        entryDN: 'dn-value',
+        entryUUID: 'uuid-value',
+      },
+    ];
+    client.search.mockResolvedValue({
+      searchEntries,
+      searchReferences: [],
     });
     const config: GroupConfig[] = [
       {
@@ -881,133 +1050,6 @@ describe('readLdapGroups', () => {
   });
 });
 
-describe('resolveRelations', () => {
-  describe('lookup', () => {
-    it.each([LDAP_DN_ANNOTATION, LDAP_RDN_ANNOTATION, LDAP_UUID_ANNOTATION])(
-      'matches by %s',
-      annotation => {
-        const parent = group({
-          metadata: {
-            name: 'parent',
-            annotations: { [annotation]: 'pa' },
-          },
-        });
-        const child = group({
-          metadata: {
-            name: 'child',
-            annotations: { [annotation]: 'ca' },
-          },
-        });
-        const groupMember = new Map<string, Set<string>>([
-          ['pa', new Set(['ca'])],
-        ]);
-        resolveRelations(
-          [parent, child],
-          [],
-          new Map(),
-          new Map(),
-          groupMember,
-        );
-        expect(parent.spec.children).toEqual(['group:default/child']);
-        expect(child.spec.parent).toEqual('group:default/parent');
-      },
-    );
-  });
-
-  describe('userMemberOf', () => {
-    it.each([LDAP_DN_ANNOTATION, LDAP_RDN_ANNOTATION, LDAP_UUID_ANNOTATION])(
-      'populates relations by %s',
-      annotation => {
-        const host = group({
-          metadata: { name: 'host', annotations: { [annotation]: 'ha' } },
-        });
-        const member = user({
-          metadata: {
-            name: 'member',
-            annotations: { [annotation]: 'ma' },
-          },
-        });
-        const userMemberOf = new Map<string, Set<string>>([
-          ['ma', new Set(['ha'])],
-        ]);
-        resolveRelations([host], [member], userMemberOf, new Map(), new Map());
-        expect(member.spec.memberOf).toEqual(['group:default/host']);
-      },
-    );
-  });
-
-  describe('groupMemberOf', () => {
-    it.each([LDAP_DN_ANNOTATION, LDAP_RDN_ANNOTATION, LDAP_UUID_ANNOTATION])(
-      'populates relations by %s',
-      annotation => {
-        const parent = group({
-          metadata: {
-            name: 'parent',
-            annotations: { [annotation]: 'pa' },
-          },
-        });
-        const child = group({
-          metadata: {
-            name: 'child',
-            annotations: { [annotation]: 'ca' },
-          },
-        });
-        const groupMemberOf = new Map<string, Set<string>>([
-          ['ca', new Set(['pa'])],
-        ]);
-        resolveRelations(
-          [parent, child],
-          [],
-          new Map(),
-          groupMemberOf,
-          new Map(),
-        );
-        expect(parent.spec.children).toEqual(['group:default/child']);
-        expect(child.spec.parent).toEqual('group:default/parent');
-      },
-    );
-  });
-
-  describe('groupMember', () => {
-    it.each([LDAP_DN_ANNOTATION, LDAP_RDN_ANNOTATION, LDAP_UUID_ANNOTATION])(
-      'populates relations by %s',
-      annotation => {
-        const parent = group({
-          metadata: {
-            name: 'parent',
-            annotations: { [annotation]: 'pa' },
-          },
-        });
-        const child = group({
-          metadata: {
-            name: 'child',
-            annotations: { [annotation]: 'ca' },
-          },
-        });
-        const member = user({
-          metadata: {
-            name: 'member',
-            annotations: { [annotation]: 'ma' },
-          },
-        });
-        const groupMember = new Map<string, Set<string>>([
-          ['pa', new Set(['ca', 'ma'])],
-        ]);
-        resolveRelations(
-          [parent, child],
-          [member],
-          new Map(),
-          new Map(),
-          groupMember,
-        );
-        expect(parent.spec.children).toEqual(['group:default/child']);
-        expect(child.spec.parent).toEqual('group:default/parent');
-        expect(member.spec.memberOf).toEqual(['group:default/parent']);
-      },
-    );
-  });
-});
-
 describe('defaultUserTransformer', () => {
   it('can set things safely', async () => {
     const config: UserConfig = {
@@ -1026,7 +1068,8 @@ describe('defaultUserTransformer', () => {
       },
     };
 
-    const entry = searchEntry({
+    const entry: Entry = {
+      dn: 'dn-value',
       uid: ['uid-value'],
       description: ['description-value'],
       cn: ['cn-value'],
@@ -1035,7 +1078,7 @@ describe('defaultUserTransformer', () => {
       memberOf: ['x', 'y', 'z'],
       entryDN: ['dn-value'],
       entryUUID: ['uuid-value'],
-    });
+    };
 
     let output = await defaultUserTransformer(DefaultLdapVendor, config, entry);
     expect(output).toEqual({
@@ -1095,12 +1138,13 @@ describe('defaultUserTransformer', () => {
       set: {},
     };
 
-    const entry = searchEntry({
+    const entry: Entry = {
+      dn: 'ddd',
       description: ['description-value'],
       cn: ['cn-value'],
       mail: ['mail-value'],
       memberOf: ['x', 'y', 'z'],
-    });
+    };
 
     await expect(
       defaultUserTransformer(DefaultLdapVendor, config, entry),
@@ -1131,7 +1175,8 @@ describe('defaultGroupTransformer', () => {
       },
     };
 
-    const entry = searchEntry({
+    const entry: Entry = {
+      dn: 'dn-value',
       uid: ['uid-value'],
       description: ['description-value'],
       cn: ['cn-value'],
@@ -1140,7 +1185,7 @@ describe('defaultGroupTransformer', () => {
       memberOf: ['x', 'y', 'z'],
       entryDN: ['dn-value'],
       entryUUID: ['uuid-value'],
-    });
+    };
 
     let output = await defaultGroupTransformer(
       DefaultLdapVendor,
@@ -1210,14 +1255,15 @@ describe('defaultGroupTransformer', () => {
       },
     };
 
-    const entry = searchEntry({
+    const entry: Entry = {
+      dn: 'dn-value',
       description: ['description-value'],
       mail: ['mail-value'],
       avatarUrl: ['avatarUrl-value'],
       memberOf: ['x', 'y', 'z'],
       entryDN: ['dn-value'],
       entryUUID: ['uuid-value'],
-    });
+    };
 
     await expect(
       defaultGroupTransformer(DefaultLdapVendor, config, entry),
@@ -1248,7 +1294,8 @@ describe('defaultUserTransformerWithCaseSensitiveDNs', () => {
       },
     };
 
-    const entry = searchEntry({
+    const entry: Entry = {
+      dn: 'dn-VALUE',
       uid: ['uid-value'],
       description: ['description-value'],
       cn: ['cn-value'],
@@ -1257,7 +1304,7 @@ describe('defaultUserTransformerWithCaseSensitiveDNs', () => {
       memberOf: ['x', 'y', 'z'],
       entryDN: ['dn-VALUE'],
       entryUUID: ['uuid-value'],
-    });
+    };
 
     const vendor = DefaultLdapVendor;
     let output = await defaultUserTransformer(vendor, config, entry);
@@ -1326,7 +1373,8 @@ describe('defaultGroupTransformerWithCaseSensitiveDNs', () => {
       },
     };
 
-    const entry = searchEntry({
+    const entry: Entry = {
+      dn: 'dn-VALUE',
       uid: ['uid-value'],
       description: ['description-value'],
       cn: ['cn-value'],
@@ -1335,7 +1383,7 @@ describe('defaultGroupTransformerWithCaseSensitiveDNs', () => {
       memberOf: ['x', 'y', 'z'],
       entryDN: ['dn-VALUE'],
       entryUUID: ['uuid-value'],
-    });
+    };
 
     const vendor = DefaultLdapVendor;
 
@@ -1385,5 +1433,242 @@ describe('defaultGroupTransformerWithCaseSensitiveDNs', () => {
         profile: { displayName: 'cn-value', email: 'mail-value' },
       },
     });
+  });
+});
+
+describe('readLdapOrg', () => {
+  type EntryOverrides = Record<string, string | string[] | Buffer | Buffer[]>;
+  const userClient: jest.Mocked<LdapClient> = {
+    search: jest.fn(),
+    getVendor: jest.fn(),
+  } as any;
+  const groupClient: jest.Mocked<LdapClient> = {
+    search: jest.fn(),
+    getVendor: jest.fn(),
+  } as any;
+  const logger = {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+    child: jest.fn(),
+  } as any;
+
+  const searchResult = (entries: Entry[]): SearchResult => ({
+    searchEntries: entries,
+    searchReferences: [],
+  });
+
+  const userEntry = (overrides: EntryOverrides = {}): Entry => ({
+    dn: 'user-dn',
+    uid: 'user',
+    cn: 'User',
+    mail: 'user@example.com',
+    entryDN: 'user-dn',
+    entryUUID: 'user-uuid',
+    ...overrides,
+  });
+
+  const groupEntry = (overrides: EntryOverrides = {}): Entry => ({
+    dn: 'group-dn',
+    cn: 'group',
+    description: 'Group',
+    groupType: 'team',
+    entryDN: 'group-dn',
+    entryUUID: 'group-uuid',
+    ...overrides,
+  });
+
+  const userConfig = (
+    overrides: {
+      dn?: string;
+      options?: UserConfig['options'];
+      map?: Partial<UserConfig['map']>;
+    } = {},
+  ): UserConfig => ({
+    dn: overrides.dn ?? 'ou=users',
+    options: overrides.options ?? {
+      attributes: ['uid', 'cn', 'mail', 'entryDN', 'entryUUID'],
+    },
+    map: {
+      rdn: 'uid',
+      name: 'uid',
+      displayName: 'cn',
+      email: 'mail',
+      memberOf: null,
+      ...overrides.map,
+    },
+  });
+
+  const groupConfig = (
+    overrides: {
+      dn?: string;
+      options?: GroupConfig['options'];
+      map?: Partial<GroupConfig['map']>;
+    } = {},
+  ): GroupConfig => ({
+    dn: overrides.dn ?? 'ou=groups',
+    options: overrides.options ?? {
+      attributes: ['cn', 'description', 'groupType', 'entryDN', 'entryUUID'],
+    },
+    map: {
+      rdn: 'cn',
+      name: 'cn',
+      description: 'description',
+      displayName: 'cn',
+      type: 'groupType',
+      memberOf: null,
+      members: null,
+      ...overrides.map,
+    },
+  });
+
+  afterEach(() => jest.resetAllMocks());
+
+  beforeEach(() => {
+    userClient.getVendor.mockResolvedValue(DefaultLdapVendor);
+    groupClient.getVendor.mockResolvedValue(DefaultLdapVendor);
+  });
+
+  it('reads users and groups in parallel using separate clients', async () => {
+    const userSearch = createDeferred<SearchResult>();
+    userClient.search.mockReturnValue(userSearch);
+    groupClient.search.mockResolvedValue(searchResult([groupEntry()]));
+
+    const readPromise = readLdapOrg(
+      userClient,
+      [userConfig()],
+      [groupConfig()],
+      undefined,
+      {
+        groupClient,
+        logger,
+      },
+    );
+
+    await Promise.resolve();
+
+    expect(groupClient.search).toHaveBeenCalledWith(
+      'ou=groups',
+      expect.any(Object),
+    );
+
+    userSearch.resolve(searchResult([userEntry()]));
+    await readPromise;
+
+    expect(userClient.search).toHaveBeenCalledWith(
+      'ou=users',
+      expect.any(Object),
+    );
+  });
+
+  it('reads users and groups sequentially when sharing one client', async () => {
+    const sharedClient: jest.Mocked<LdapClient> = {
+      search: jest.fn(),
+      getVendor: jest.fn(),
+    } as any;
+    const userSearch = createDeferred<SearchResult>();
+    sharedClient.getVendor.mockResolvedValue(DefaultLdapVendor);
+    sharedClient.search
+      .mockReturnValueOnce(userSearch)
+      .mockResolvedValueOnce(searchResult([groupEntry()]));
+
+    const readPromise = readLdapOrg(
+      sharedClient,
+      [userConfig()],
+      [groupConfig()],
+      undefined,
+      {
+        logger,
+      },
+    );
+
+    await Promise.resolve();
+
+    expect(sharedClient.search).toHaveBeenCalledTimes(1);
+    expect(sharedClient.search).toHaveBeenCalledWith(
+      'ou=users',
+      expect.any(Object),
+    );
+
+    userSearch.resolve(searchResult([userEntry()]));
+    await readPromise;
+
+    expect(sharedClient.search).toHaveBeenCalledTimes(2);
+    expect(sharedClient.search).toHaveBeenNthCalledWith(
+      2,
+      'ou=groups',
+      expect.any(Object),
+    );
+  });
+
+  it('waits for groups to finish before rejecting when users fail', async () => {
+    const userSearch = createDeferred<SearchResult>();
+    const groupSearch = createDeferred<SearchResult>();
+    userSearch.catch(() => undefined);
+    groupSearch.catch(() => undefined);
+    userClient.search.mockReturnValue(userSearch);
+    groupClient.search.mockReturnValue(groupSearch);
+
+    const userError = new Error('user search failed');
+    const readPromise = readLdapOrg(
+      userClient,
+      [userConfig()],
+      [groupConfig()],
+      undefined,
+      { groupClient, logger },
+    );
+
+    const onSettled = jest.fn();
+    const tracked = readPromise.then(onSettled, onSettled);
+
+    await Promise.resolve();
+    expect(userClient.search).toHaveBeenCalled();
+    expect(groupClient.search).toHaveBeenCalled();
+
+    userSearch.reject(userError);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onSettled).not.toHaveBeenCalled();
+
+    groupSearch.resolve(searchResult([groupEntry()]));
+    await expect(readPromise).rejects.toBe(userError);
+    await tracked;
+    expect(onSettled).toHaveBeenCalled();
+  });
+
+  it('waits for users to finish before rejecting when groups fail', async () => {
+    const userSearch = createDeferred<SearchResult>();
+    const groupSearch = createDeferred<SearchResult>();
+    userSearch.catch(() => undefined);
+    groupSearch.catch(() => undefined);
+    userClient.search.mockReturnValue(userSearch);
+    groupClient.search.mockReturnValue(groupSearch);
+
+    const groupError = new Error('group search failed');
+    const readPromise = readLdapOrg(
+      userClient,
+      [userConfig()],
+      [groupConfig()],
+      undefined,
+      { groupClient, logger },
+    );
+
+    const onSettled = jest.fn();
+    const tracked = readPromise.then(onSettled, onSettled);
+
+    await Promise.resolve();
+    expect(userClient.search).toHaveBeenCalled();
+    expect(groupClient.search).toHaveBeenCalled();
+
+    groupSearch.reject(groupError);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onSettled).not.toHaveBeenCalled();
+
+    userSearch.resolve(searchResult([userEntry()]));
+    await expect(readPromise).rejects.toBe(groupError);
+    await tracked;
+    expect(onSettled).toHaveBeenCalled();
   });
 });

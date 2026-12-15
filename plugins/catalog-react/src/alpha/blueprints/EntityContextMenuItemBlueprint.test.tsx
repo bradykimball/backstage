@@ -13,22 +13,25 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+import { createExtensionTester } from '@backstage/frontend-test-utils';
 import {
-  createExtensionTester,
-  renderInTestApp,
-} from '@backstage/frontend-test-utils';
-import { EntityContextMenuItemBlueprint } from './EntityContextMenuItemBlueprint';
-import { screen, waitFor } from '@testing-library/react';
-import { EntityProvider } from '@backstage/plugin-catalog-react';
+  EntityContextMenuItemBlueprint,
+  type EntityContextMenuItemParams,
+} from './EntityContextMenuItemBlueprint';
 import { Entity } from '@backstage/catalog-model';
 
-jest.mock('../../hooks/useEntityContextMenu', () => ({
-  useEntityContextMenu: () => ({
-    onMenuClose: jest.fn(),
-  }),
-}));
-
 describe('EntityContextMenuItemBlueprint', () => {
+  function getMenuItemData(params: EntityContextMenuItemParams) {
+    const extension = EntityContextMenuItemBlueprint.make({
+      name: 'test',
+      params,
+    });
+
+    return createExtensionTester(extension).get(
+      EntityContextMenuItemBlueprint.dataRefs.data,
+    );
+  }
+
   const data = [
     {
       icon: <span>Test</span>,
@@ -48,7 +51,7 @@ describe('EntityContextMenuItemBlueprint', () => {
     },
   ];
 
-  it.each(data)('should return an extension with sane defaults', params => {
+  it.each(data)('should return an extension with sane defaults, %#', params => {
     const extension = EntityContextMenuItemBlueprint.make({
       name: 'test',
       params,
@@ -64,131 +67,11 @@ describe('EntityContextMenuItemBlueprint', () => {
         },
         "configSchema": {
           "parse": [Function],
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": false,
-            "properties": {
-              "filter": {
-                "anyOf": [
-                  {
-                    "anyOf": [
-                      {
-                        "type": [
-                          "string",
-                          "number",
-                          "boolean",
-                        ],
-                      },
-                      {
-                        "items": {
-                          "$ref": "#/properties/filter/anyOf/0/anyOf/0",
-                        },
-                        "type": "array",
-                      },
-                    ],
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "$all": {
-                        "items": {
-                          "$ref": "#/properties/filter",
-                        },
-                        "type": "array",
-                      },
-                    },
-                    "required": [
-                      "$all",
-                    ],
-                    "type": "object",
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "$any": {
-                        "items": {
-                          "$ref": "#/properties/filter",
-                        },
-                        "type": "array",
-                      },
-                    },
-                    "required": [
-                      "$any",
-                    ],
-                    "type": "object",
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "$not": {
-                        "$ref": "#/properties/filter",
-                      },
-                    },
-                    "required": [
-                      "$not",
-                    ],
-                    "type": "object",
-                  },
-                  {
-                    "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "$ref": "#/properties/filter/anyOf/0",
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "$exists": {
-                              "type": "boolean",
-                            },
-                          },
-                          "required": [
-                            "$exists",
-                          ],
-                          "type": "object",
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "$in": {
-                              "items": {
-                                "$ref": "#/properties/filter/anyOf/0/anyOf/0",
-                              },
-                              "type": "array",
-                            },
-                          },
-                          "required": [
-                            "$in",
-                          ],
-                          "type": "object",
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "$contains": {
-                              "$ref": "#/properties/filter",
-                            },
-                          },
-                          "required": [
-                            "$contains",
-                          ],
-                          "type": "object",
-                        },
-                      ],
-                    },
-                    "propertyNames": {
-                      "pattern": "^(?!\\$).*$",
-                    },
-                    "type": "object",
-                  },
-                ],
-              },
-            },
-            "type": "object",
-          },
+          "schema": [Function],
         },
         "disabled": false,
         "factory": [Function],
+        "if": undefined,
         "inputs": {},
         "kind": "entity-context-menu-item",
         "name": "test",
@@ -211,39 +94,20 @@ describe('EntityContextMenuItemBlueprint', () => {
     `);
   });
 
-  it('should render a menu item', async () => {
-    const extension = EntityContextMenuItemBlueprint.make({
-      name: 'test',
-      params: {
-        icon: <span>Icon</span>,
-        useProps: () => ({
-          title: 'Test',
-          onClick: () => {},
-        }),
-      },
-    });
+  it('should output menu item data', () => {
+    const icon = <span>Icon</span>;
+    const useProps = () => ({ title: 'Test', onClick: () => {} });
 
-    renderInTestApp(
-      <EntityProvider
-        entity={{
-          apiVersion: 'v1',
-          kind: 'Component',
-          metadata: { name: 'test' },
-        }}
-      >
-        <ul>{createExtensionTester(extension).reactElement()}</ul>
-      </EntityProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText('Test')).toBeInTheDocument();
+    expect(getMenuItemData({ icon, useProps })).toEqual({
+      icon,
+      useProps,
     });
   });
 
   it.each([
     { filter: { kind: 'Api' } },
     { filter: (e: Entity) => e.kind.toLowerCase() === 'api' },
-  ])('should return a filter function', async ({ filter }) => {
+  ])('should return a filter function, %#', async ({ filter }) => {
     const extension = EntityContextMenuItemBlueprint.make({
       name: 'test',
       params: {

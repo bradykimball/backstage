@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import YAML from 'js-yaml';
+import * as YAML from 'js-yaml';
+import { loadYaml } from '../../lib/yaml';
 import pLimit from 'p-limit';
-import { relative as relativePath, resolve as resolvePath } from 'path';
+import { relative as relativePath, resolve as resolvePath } from 'node:path';
 import { yamlOverwrite } from 'yaml-diff-patch';
 import chalk from 'chalk';
 import { PackageGraph, PackageRole } from '@backstage/cli-node';
@@ -169,7 +170,7 @@ async function fixCatalogInfoYaml(options: FixOptions) {
   let yamlJson: BackstagePackageEntity;
 
   try {
-    yamlJson = YAML.load(yamlString) as BackstagePackageEntity;
+    yamlJson = loadYaml(yamlString) as BackstagePackageEntity;
   } catch (e) {
     throw new Error(`Unable to parse ${relativePath('.', yamlPath)}: ${e}`);
   }

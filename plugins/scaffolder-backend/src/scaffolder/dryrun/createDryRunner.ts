@@ -19,7 +19,9 @@ import {
   BackstageCredentials,
   LoggerService,
 } from '@backstage/backend-plugin-api';
+import type { MetricsService } from '@backstage/backend-plugin-api/alpha';
 import type { UserEntity } from '@backstage/catalog-model';
+import { Config } from '@backstage/config';
 import { ScmIntegrations } from '@backstage/integration';
 import { PermissionEvaluator } from '@backstage/plugin-permission-common';
 import {
@@ -38,10 +40,11 @@ import {
 } from '@backstage/plugin-scaffolder-node';
 import { JsonObject } from '@backstage/types';
 import fs from 'fs-extra';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { v4 as uuid } from 'uuid';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID as uuid } from 'node:crypto';
 import { NunjucksWorkflowRunner } from '../tasks/NunjucksWorkflowRunner';
+import { collectTemplateCapabilities } from '../../util/templating';
 import { DecoratedActionsRegistry } from './DecoratedActionsRegistry';
 import { TemplateActionRegistry } from '../actions';
 
@@ -79,6 +82,8 @@ export type TemplateTesterCreateOptions = {
   additionalTemplateFilters?: Record<string, TemplateFilter>;
   additionalTemplateGlobals?: Record<string, TemplateGlobal>;
   permissions?: PermissionEvaluator;
+  config?: Config;
+  metrics: MetricsService;
 };
 
 /**
@@ -90,11 +95,17 @@ export type TemplateTesterCreateOptions = {
  * @internal
  */
 export function createDryRunner(options: TemplateTesterCreateOptions) {
+  const templateCapabilities = collectTemplateCapabilities({
+    filters: options.additionalTemplateFilters,
+    globals: options.additionalTemplateGlobals,
+  });
+
   return async function dryRun(input: DryRunInput): Promise<DryRunResult> {
     let contentPromise;
 
     const workflowRunner = new NunjucksWorkflowRunner({
       ...options,
+      templateCapabilities,
       actionRegistry: new DecoratedActionsRegistry(options.actionRegistry, [
         createTemplateAction({
           id: 'dry-run:extract',
@@ -105,6 +116,7 @@ export function createDryRunner(options: TemplateTesterCreateOptions) {
           },
         }),
       ]),
+      config: options.config,
     });
 
     // Extracting contentsPath and dryRunId from the baseUrl

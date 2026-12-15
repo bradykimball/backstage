@@ -23,8 +23,13 @@ type Props = {
   title?: TooltipProps['title'];
   line?: number | undefined;
   placement?: TooltipProps['placement'];
+  tooltipClasses?: TooltipProps['classes'];
 };
 
+/**
+ * @deprecated Use the replacement described in {@link OverflowTooltip} instead.
+ * BUI components use their own props and styling contracts.
+ */
 export type OverflowTooltipClassKey = 'container';
 
 const useStyles = makeStyles(
@@ -44,6 +49,12 @@ const useStyles = makeStyles(
   { name: 'BackstageOverflowTooltip' },
 );
 
+/**
+ * @deprecated Compose `Text`, `TooltipTrigger`, and `Tooltip` from
+ * `@backstage/ui` instead. Use `truncate` for single-line text; multiline
+ * clamping still needs CSS. Provide a focusable tooltip trigger so the full
+ * text is available to keyboard users.
+ */
 export function OverflowTooltip(props: Props) {
   const classes = useStyles(props);
 
@@ -51,6 +62,7 @@ export function OverflowTooltip(props: Props) {
     <Tooltip
       title={props.title ?? (props.text || '')}
       placement={props.placement}
+      classes={props.tooltipClasses}
     >
       <Typography className={classes.typo} variant="inherit">
         {props.text}

@@ -27,7 +27,10 @@ import {
 import { ElasticSearchSearchEngineIndexer } from './ElasticSearchSearchEngineIndexer';
 import { mockServices } from '@backstage/backend-test-utils';
 
-jest.mock('uuid', () => ({ v4: () => 'tag' }));
+jest.mock('node:crypto', () => ({
+  ...jest.requireActual('node:crypto'),
+  randomUUID: () => 'tag',
+}));
 
 class ElasticSearchSearchEngineForTranslatorTests extends ElasticSearchSearchEngine {
   getTranslator() {
@@ -70,9 +73,7 @@ const customIndexTemplate = {
 
 const advanceTimersByNTimes = async (n = 1, time = 1000) => {
   for (let i = 0; i < n; i++) {
-    await Promise.resolve();
-    jest.advanceTimersByTime(time);
-    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(time);
   }
 };
 
@@ -120,7 +121,7 @@ describe('ElasticSearchSearchEngine', () => {
       mock.add(
         {
           method: 'POST',
-          path: '/*__search/_search',
+          path: '/:index/_search',
         },
         () => ({
           hits: {
@@ -519,7 +520,7 @@ describe('ElasticSearchSearchEngine', () => {
       mock.add(
         {
           method: 'POST',
-          path: '/*__search/_search',
+          path: '/:index/_search',
         },
         () => ({
           hits: {
@@ -549,12 +550,12 @@ describe('ElasticSearchSearchEngine', () => {
     it('should perform search query with less results than one page', async () => {
       mock.clear({
         method: 'POST',
-        path: '/*__search/_search',
+        path: '/:index/_search',
       });
       mock.add(
         {
           method: 'POST',
-          path: '/*__search/_search',
+          path: '/:index/_search',
         },
         () => {
           return {
@@ -594,12 +595,12 @@ describe('ElasticSearchSearchEngine', () => {
     it('should perform search query with more results than one page', async () => {
       mock.clear({
         method: 'POST',
-        path: '/*__search/_search',
+        path: '/:index/_search',
       });
       mock.add(
         {
           method: 'POST',
-          path: '/*__search/_search',
+          path: '/:index/_search',
         },
         () => {
           return {
@@ -640,12 +641,12 @@ describe('ElasticSearchSearchEngine', () => {
     it('should perform search query for second page', async () => {
       mock.clear({
         method: 'POST',
-        path: '/*__search/_search',
+        path: '/:index/_search',
       });
       mock.add(
         {
           method: 'POST',
-          path: '/*__search/_search',
+          path: '/:index/_search',
         },
         () => {
           return {
@@ -689,12 +690,12 @@ describe('ElasticSearchSearchEngine', () => {
     it('should handle parsing highlights in search query results', async () => {
       mock.clear({
         method: 'POST',
-        path: '/*__search/_search',
+        path: '/:index/_search',
       });
       mock.add(
         {
           method: 'POST',
-          path: '/*__search/_search',
+          path: '/:index/_search',
         },
         () => {
           return {
@@ -855,6 +856,26 @@ describe('ElasticSearchSearchEngine', () => {
       elasticSearchQuerySpy.mockClear();
     });
 
+    it('should return empty results without querying when types is an empty array', async () => {
+      const elasticSearchQuerySpy = jest.spyOn(clientWrapper, 'search');
+
+      const result = await testSearchEngine.query({
+        term: 'testTerm',
+        filters: {},
+        types: [],
+      });
+
+      expect(result).toEqual({
+        results: [],
+        nextPageCursor: undefined,
+        previousPageCursor: undefined,
+        numberOfResults: undefined,
+      });
+      expect(elasticSearchQuerySpy).not.toHaveBeenCalled();
+
+      elasticSearchQuerySpy.mockClear();
+    });
+
     it('should throws missing index error', async () => {
       jest.spyOn(clientWrapper, 'search').mockRejectedValue({
         meta: {
@@ -876,6 +897,52 @@ describe('ElasticSearchSearchEngine', () => {
       ).rejects.toThrow(
         'Missing index for unknown__search. This means there are no documents to search through.',
       );
+    });
+
+    it('should throw missing index error when nested in a search phase failure', async () => {
+      jest.spyOn(clientWrapper, 'search').mockRejectedValue({
+        meta: {
+          body: {
+            error: {
+              type: 'search_phase_execution_exception',
+              phase: 'fetch',
+              caused_by: {
+                type: 'index_not_found_exception',
+                reason: 'no such index [techdocs-index__123]',
+              },
+            },
+            status: 404,
+          },
+        },
+      });
+
+      await expect(
+        testSearchEngine.query({
+          term: 'testTerm',
+          types: ['techdocs'],
+          filters: {},
+        }),
+      ).rejects.toMatchObject({
+        name: 'MissingIndexError',
+        message: expect.stringContaining('Missing index for techdocs__search'),
+      });
+    });
+
+    it('should reject with a descriptive error for other query failures', async () => {
+      const cause = new Error('search_phase_execution_exception: boom');
+      jest.spyOn(clientWrapper, 'search').mockRejectedValue(cause);
+
+      await expect(
+        testSearchEngine.query({
+          term: 'testTerm',
+          types: ['techdocs'],
+          filters: {},
+        }),
+      ).rejects.toMatchObject({
+        message:
+          'Failed to query documents for indices techdocs__search: search_phase_execution_exception: boom',
+        cause,
+      });
     });
   });
 
@@ -995,6 +1062,114 @@ describe('ElasticSearchSearchEngine', () => {
             config,
           }),
       ).not.toThrow();
+    });
+
+    it('should accept an authProvider and not require auth config', async () => {
+      const config = new ConfigReader({
+        search: {
+          elasticsearch: {
+            node: 'http://test-node',
+            // No auth config - using authProvider instead
+          },
+        },
+      });
+
+      const authProvider = {
+        getAuthHeaders: jest
+          .fn()
+          .mockResolvedValue({ Authorization: 'Bearer test-token' }),
+      };
+
+      const engine = await ElasticSearchSearchEngine.fromConfig({
+        logger: mockServices.logger.mock(),
+        config,
+        authProvider,
+      });
+
+      expect(engine).toBeDefined();
+    });
+
+    it('should accept an authProvider with opensearch provider', async () => {
+      const config = new ConfigReader({
+        search: {
+          elasticsearch: {
+            provider: 'opensearch',
+            node: 'http://test-node',
+            // No auth config - using authProvider instead
+          },
+        },
+      });
+
+      const authProvider = {
+        getAuthHeaders: jest
+          .fn()
+          .mockResolvedValue({ Authorization: 'Bearer test-token' }),
+      };
+
+      const engine = await ElasticSearchSearchEngine.fromConfig({
+        logger: mockServices.logger.mock(),
+        config,
+        authProvider,
+      });
+
+      expect(engine).toBeDefined();
+    });
+
+    it('should accept an authProvider with elastic provider', async () => {
+      // cloudId format: <name>:<base64-encoded-data>
+      // The base64 part decodes to: <es-hostname>$<kibana-hostname>
+      const cloudId =
+        'test:dXMtY2VudHJhbDEuZ2NwLmNsb3VkLmVzLmlvJGFiY2QkZWZnaA==';
+      const config = new ConfigReader({
+        search: {
+          elasticsearch: {
+            provider: 'elastic',
+            cloudId,
+            // No auth config - using authProvider instead
+          },
+        },
+      });
+
+      const authProvider = {
+        getAuthHeaders: jest
+          .fn()
+          .mockResolvedValue({ Authorization: 'Bearer test-token' }),
+      };
+
+      const engine = await ElasticSearchSearchEngine.fromConfig({
+        logger: mockServices.logger.mock(),
+        config,
+        authProvider,
+      });
+
+      expect(engine).toBeDefined();
+    });
+
+    it('should throw error when using authProvider with aws provider', async () => {
+      const config = new ConfigReader({
+        search: {
+          elasticsearch: {
+            provider: 'aws',
+            node: 'http://test-node.us-east-1.es.amazonaws.com',
+          },
+        },
+      });
+
+      const authProvider = {
+        getAuthHeaders: jest
+          .fn()
+          .mockResolvedValue({ Authorization: 'Bearer test-token' }),
+      };
+
+      await expect(
+        ElasticSearchSearchEngine.fromConfig({
+          logger: mockServices.logger.mock(),
+          config,
+          authProvider,
+        }),
+      ).rejects.toThrow(
+        'Custom auth provider is not supported with AWS provider',
+      );
     });
   });
 });

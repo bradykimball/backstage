@@ -15,46 +15,45 @@
  */
 
 import { ComponentType, PropsWithChildren } from 'react';
-import { ApiRef, ApiHolder, TypesToApiRefs } from './types';
-import { useVersionedContext } from '@backstage/version-bridge';
+import { useApiHolder } from '@backstage/frontend-plugin-api';
 import { NotImplementedError } from '@backstage/errors';
+import type { ApiRef, TypesToApiRefs } from './types';
+
+export { useApiHolder };
 
 /**
- * React hook for retrieving {@link ApiHolder}, an API catalog.
+ * React hook for retrieving APIs in the old frontend system.
  *
- * @public
- */
-export function useApiHolder(): ApiHolder {
-  const versionedHolder = useVersionedContext<{ 1: ApiHolder }>('api-context');
-  if (!versionedHolder) {
-    throw new NotImplementedError('API context is not available');
-  }
-
-  const apiHolder = versionedHolder.atVersion(1);
-  if (!apiHolder) {
-    throw new NotImplementedError('ApiContext v1 not available');
-  }
-  return apiHolder;
-}
-
-/**
- * React hook for retrieving APIs.
+ * Returns the API value directly, including promise-valued APIs. Unlike the
+ * frontend system's hook, it does not unwrap promises or suspend.
  *
  * @param apiRef - Reference of the API to use.
  * @public
  */
 export function useApi<T>(apiRef: ApiRef<T>): T {
   const apiHolder = useApiHolder();
-
   const api = apiHolder.get(apiRef);
-  if (!api) {
+  if (api === undefined) {
     throw new NotImplementedError(`No implementation available for ${apiRef}`);
   }
   return api;
 }
 
 /**
- * Wrapper for giving component an API context.
+ * Wrapper for giving a component an API context.
+ *
+ * @deprecated Wrap class components in a function component that uses `useApi` instead.
+ *
+ * @example
+ * ```tsx
+ * import { errorApiRef, useApi } from '@backstage/frontend-plugin-api';
+ * import { MyClassComponent, MyClassComponentProps } from './MyClassComponent';
+ *
+ * export function MyComponent(props: Omit<MyClassComponentProps, 'errorApi'>) {
+ *   const errorApi = useApi(errorApiRef);
+ *   return <MyClassComponent {...props} errorApi={errorApi} />;
+ * }
+ * ```
  *
  * @param apis - APIs for the context.
  * @public
@@ -65,13 +64,11 @@ export function withApis<T extends {}>(apis: TypesToApiRefs<T>) {
   ) {
     const Hoc = (props: PropsWithChildren<Omit<TProps, keyof T>>) => {
       const apiHolder = useApiHolder();
-
       const impls = {} as T;
 
       for (const key in apis) {
-        if (apis.hasOwnProperty(key)) {
+        if (Object.hasOwn(apis, key)) {
           const ref = apis[key];
-
           const api = apiHolder.get(ref);
           if (!api) {
             throw new NotImplementedError(
@@ -88,7 +85,6 @@ export function withApis<T extends {}>(apis: TypesToApiRefs<T>) {
       WrappedComponent.displayName || WrappedComponent.name || 'Component';
 
     Hoc.displayName = `withApis(${displayName})`;
-
     return Hoc;
   };
 }

@@ -15,72 +15,85 @@
  */
 
 import { forwardRef } from 'react';
-import { Link as AriaLink, RouterProvider } from 'react-aria-components';
-import clsx from 'clsx';
-import { useStyles } from '../../hooks/useStyles';
+import { mergeProps, useFocusRing, useLink, useObjectRef } from 'react-aria';
 import type { LinkProps } from './types';
-import { useNavigate, useHref } from 'react-router-dom';
-import { isExternalLink } from '../../utils/isExternalLink';
-import stylesLink from './Link.module.css';
-import stylesText from '../Text/Text.module.css';
+import {
+  useDefinition,
+  type UseDefinitionResult,
+} from '../../hooks/useDefinition';
+import { LinkDefinition } from './definition';
+import { getNodeText } from '../../analytics/getNodeText';
+import { BUIRoutingProvider } from '../../navigation/BUIRoutingProvider';
 
-/** @public */
-export const Link = forwardRef<HTMLAnchorElement, LinkProps>((props, ref) => {
-  const navigate = useNavigate();
-  const { classNames: classNamesLink } = useStyles('Link', props);
+type LinkViewProps = {
+  definitionResult: UseDefinitionResult<typeof LinkDefinition, LinkProps>;
+  forwardedRef: React.ForwardedRef<HTMLAnchorElement>;
+};
+
+function LinkView({ definitionResult, forwardedRef }: LinkViewProps) {
+  const { ownProps, restProps, dataAttributes, analytics } = definitionResult;
+  const { classes, title, children } = ownProps;
+
+  const linkRef = useObjectRef(forwardedRef);
+
+  // React Aria Components' Link filters out the native title attribute.
+  // Render the anchor explicitly so truncated links retain their browser tooltip.
+  // RouterConfig belongs to applications. The host provider accepts BUI's
+  // router-neutral options, so only the React Aria boundary needs this cast.
+  const { linkProps } = useLink(
+    restProps as Parameters<typeof useLink>[0],
+    linkRef,
+  );
+  const { isFocusVisible, focusProps } = useFocusRing();
+
+  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    linkProps.onClick?.(e);
+    const text =
+      restProps['aria-label'] ??
+      getNodeText(children) ??
+      String(restProps.href ?? '');
+    analytics.captureEvent('click', text, {
+      attributes: { to: String(restProps.href ?? '') },
+    });
+  };
+
+  const interactionProps = mergeProps(
+    linkProps,
+    focusProps,
+  ) as React.AnchorHTMLAttributes<HTMLAnchorElement>;
   const {
-    classNames: classNamesText,
-    dataAttributes: textDataAttributes,
-    cleanedProps,
-  } = useStyles('Text', {
-    variant: 'body',
-    weight: 'regular',
-    color: 'primary',
-    ...props,
-  });
-  const { className, variant, weight, color, truncate, href, ...restProps } =
-    cleanedProps;
+    href: _restHref,
+    routerOptions: _routerOptions,
+    ...anchorProps
+  } = restProps;
+  const commonProps = {
+    ...(anchorProps as React.AnchorHTMLAttributes<HTMLAnchorElement>),
+    ...interactionProps,
+    href: interactionProps.href ?? (restProps.href === '' ? '' : undefined),
+    ...dataAttributes,
+    ref: linkRef,
+    title,
+    className: classes.root,
+    'data-focus-visible': isFocusVisible || undefined,
+    onClick: handleClick,
+    children,
+  };
 
-  const isExternal = isExternalLink(href);
+  return <a {...commonProps} />;
+}
 
-  // If it's an external link, render AriaLink without RouterProvider
-  if (isExternal) {
-    return (
-      <AriaLink
-        ref={ref}
-        className={clsx(
-          classNamesText.root,
-          classNamesLink.root,
-          stylesText[classNamesText.root],
-          stylesLink[classNamesLink.root],
-          className,
-        )}
-        data-truncate={truncate}
-        href={href}
-        {...textDataAttributes}
-        {...restProps}
-      />
-    );
-  }
+/**
+ * A styled anchor element that supports analytics event tracking on click.
+ *
+ * @public
+ */
+export const Link = forwardRef<HTMLAnchorElement, LinkProps>((props, ref) => {
+  const definitionResult = useDefinition(LinkDefinition, props);
 
-  // For internal links, use RouterProvider
   return (
-    <RouterProvider navigate={navigate} useHref={useHref}>
-      <AriaLink
-        ref={ref}
-        className={clsx(
-          classNamesText.root,
-          classNamesLink.root,
-          stylesText[classNamesText.root],
-          stylesLink[classNamesLink.root],
-          className,
-        )}
-        data-truncate={truncate}
-        {...textDataAttributes}
-        href={href}
-        {...restProps}
-      />
-    </RouterProvider>
+    <BUIRoutingProvider>
+      <LinkView definitionResult={definitionResult} forwardedRef={ref} />
+    </BUIRoutingProvider>
   );
 });
 

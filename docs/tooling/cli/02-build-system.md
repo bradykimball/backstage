@@ -97,7 +97,7 @@ These are the available roles that are currently supported by the Backstage buil
 | ---------------------- | -------------------------------------------- | -------------------------------------------- |
 | frontend               | Bundled frontend application                 | `packages/app`                               |
 | backend                | Bundled backend application                  | `packages/backend`                           |
-| cli                    | Package used as a command-line interface     | `@backstage/cli`, `@backstage/codemods`      |
+| cli                    | Package used as a command-line interface     | `@backstage/cli`                             |
 | web-library            | Web library for use by other packages        | `@backstage/plugin-catalog-react`            |
 | node-library           | Node.js library for use by other packages    | `@backstage/plugin-techdocs-node`            |
 | common-library         | Isomorphic library for use by other packages | `@backstage/plugin-permission-common`        |
@@ -270,6 +270,12 @@ that are exported from the package, leaving a much cleaner type definition file
 and making sure that the type definitions are in sync with the generated
 JavaScript.
 
+### Building Module Federation Remotes
+
+Frontend plugin packages can be built as module federation remotes, which allows them to be loaded dynamically at runtime by a module federation host (typically your main frontend app). To build a package as a module federation remote, use the `--module-federation` option with the `package build` command.
+
+More details are given in the [Module Federation](../../frontend-system/building-apps/07-module-federation.md#building-module-federation-remotes) documentation.
+
 ## Bundling
 
 The goal of the bundling process is to combine multiple packages together into a
@@ -287,6 +293,20 @@ When running the start command, a development server
 will be set up that listens to the protocol, host and port set by `app.baseUrl`
 in the configuration. If needed it is also possible to override the listening
 options through the `app.listen` configuration.
+
+For frontend plugin packages using the new frontend system, the recommended way to
+set up the `dev/index` entry point is to use the `createDevApp` helper from
+`@backstage/frontend-dev-utils`. It creates and renders a minimal Backstage app
+with your plugin loaded:
+
+```tsx title="in dev/index.ts"
+import { createDevApp } from '@backstage/frontend-dev-utils';
+import myPlugin from '../src';
+
+createDevApp({ features: [myPlugin] });
+```
+
+For the legacy frontend system, the `@backstage/dev-utils` package provides equivalent helpers.
 
 The frontend development bundling is currently based on
 [Webpack](https://webpack.js.org/) and
@@ -417,7 +437,7 @@ The following is an example of a `Dockerfile` that can be used to package the
 output of building a package with role `'backend'` into an image:
 
 ```Dockerfile
-FROM node:20-bookworm-slim
+FROM node:24-trixie-slim
 WORKDIR /app
 
 COPY yarn.lock package.json packages/backend/dist/skeleton.tar.gz ./
@@ -445,6 +465,13 @@ of course support for TypeScript and JSX, but also React hot reloads or refresh,
 and hoisting of Jest mocks. The Backstage CLI also only targets up to date and
 modern browsers, so we actually want to keep the transpilation process as
 lightweight as possible, and leave most syntax intact.
+
+Package builds, app bundles, and the backend development server compile code
+for ES2024, which Node.js 22 and later support. The `lib` setting in
+`@backstage/cli/config/tsconfig.json` also allows code to use ES2024 built-in
+APIs like `Object.groupBy` and `Promise.withResolvers`. Since Backstage doesn't
+include polyfills, frontend code that uses these APIs needs at least Chrome or
+Edge 119, Firefox 121, or Safari 17.4.
 
 Apart from these requirements, the deciding factor for which transpiler to use
 is their speed. The build process keeps the integration with the transpilers
@@ -511,12 +538,12 @@ of all supported file extensions:
 
 ## ECMAScript Modules
 
-The Backstage tooling supports [ECMAScript modules (ESM)](https://nodejs.org/docs/latest-v22.x/api/esm.html) in Node.js packages. This includes support for all the script module file extensions listed above during local development, in built packages, in tests, and during type checking. [Dynamic imports](https://nodejs.org/docs/latest-v22.x/api/esm.html#import-expressions) can be used to load ESM-only packages from CommonJS and vice versa. There are however a couple of limitations to be aware of:
+The Backstage tooling supports [ECMAScript modules (ESM)](https://nodejs.org/docs/latest-v24.x/api/esm.html) in Node.js packages. This includes support for all the script module file extensions listed above during local development, in built packages, in tests, and during type checking. [Dynamic imports](https://nodejs.org/docs/latest-v24.x/api/esm.html#import-expressions) can be used to load ESM-only packages from CommonJS and vice versa. There are however a couple of limitations to be aware of:
 
 - To enable support for native ESM in tests, you need to run the tests with the `--experimental-vm-modules` flag enabled, typically via `NODE_OPTIONS='--experimental-vm-modules'`.
 - Declaring a package as `"type": "module"` in `package.json` is supported, but in tests it will cause all local transitive dependencies to also be treated as ESM, regardless of whether they declare `"type": "module"` or not.
 - When running tests with coverage enabled the default `babel` coverage provider can mess with the hoisting of named exports. This can be worked around by using the `v8` provider instead by setting `"coverageProvider": "v8"` in the Jest configuration, although note that the `v8` provider is a fair bit slower than the `babel` one.
-- Node.js has an [ESM interoperability layer with CommonJS](https://nodejs.org/docs/latest-v22.x/api/esm.html#interoperability-with-commonjs) that allows for imports from ESM to identify named exports in CommonJS packages. This interoperability layer is **only** enabled when importing packages with a `.cts` or `.cjs` extension. This is because the interoperability layer is not fully compatible with the NPM ecosystem, and would break package if it was enabled for `.js` files.
+- Node.js has an [ESM interoperability layer with CommonJS](https://nodejs.org/docs/latest-v24.x/api/esm.html#interoperability-with-commonjs) that allows for imports from ESM to identify named exports in CommonJS packages. This interoperability layer is **only** enabled when importing packages with a `.cts` or `.cjs` extension. This is because the interoperability layer is not fully compatible with the NPM ecosystem, and would break package if it was enabled for `.js` files.
 - Dynamic imports of CommonJS packages will vary in shape depending on the runtime, i.e. test vs local development, etc. It is therefore recommended to avoid dynamic imports of CommonJS packages and instead use `require`, or to use the explicit CommonJS extensions as mentioned above. If you do need to dynamically import CommonJS packages, avoid using `default` exports, as the shape of them vary across different environments and you would otherwise need to manually unwrap the import based on the shape of the module object.
 
 ## Jest Configuration
@@ -589,8 +616,8 @@ If set to `true`, any attempt to make a network request in frontend package test
 Caching is used sparingly throughout the Backstage build system. It is always used as a way to squeeze out a little bit of extra performance, rather than requirement to keep things fast. The following is a list of places where optional caching is available:
 
 - **TypeScript** - The default `tsconfig.json` used by Backstage projects has `incremental` set to `true`, which enables local caching of type checking results. It is however generally not recommended in CI, where `yarn tsc:full` is preferred, which sets `--incremental false`.
-- **Testing** - The `backstage-cli repo test` command has a `--successCache` flag that enables caching of successful test results. This is done at the package level, meaning that if a package has not been changed since the last test run and it was successful, the testing will be skipped. This is recommended to be used in CI, but not during local development.
-- **Linting** - The `backstage-cli repo lint` command has a `--successCache` flag that enables caching of successful linting results. This is done at the package level, meaning that if a package has not been changed since the last lint run and it was successful, the linting will be skipped. This is recommended to be used in CI, but not during local development.
+- **Testing** - The `backstage-cli repo test` command has a `--success-cache` flag that enables caching of successful test results. This is done at the package level, meaning that if a package has not been changed since the last test run and it was successful, the testing will be skipped. This is recommended to be used in CI, but not during local development.
+- **Linting** - The `backstage-cli repo lint` command has a `--success-cache` flag that enables caching of successful linting results. This is done at the package level, meaning that if a package has not been changed since the last lint run and it was successful, the linting will be skipped. This is recommended to be used in CI, but not during local development.
 - **Webpack** - It is possible to enable experimental caching of frontend package builds using the `BACKSTAGE_CLI_EXPERIMENTAL_BUILD_CACHE` environment variable. This will enable the Webpack filesystem cache.
 
 ### Debugging Jest Tests
@@ -610,7 +637,7 @@ With that in mind, here are some IDEs configurations to run backstage components
     1.  Click on "Edit Configurations" on top panel
     2.  In the modal dialog click on link "Edit configuration templates..." located in the bottom left corner.
     3.  "Configuration file": leave empty (`backstage-cli` adds the config)
-    4.  "Node options": `--no-node-snapshot --experimental-vm-modules`
+    4.  "Node options": `--experimental-vm-modules`
     5.  "Jest package": `~/workspace/backstage/node_modules/@backstage/cli` - the location of the backstage cli package.
     6.  "Working directory": `~/workspace/backstage`
     7.  "Jest Options": `repo test --runInBand --watch=false`
@@ -621,20 +648,21 @@ With that in mind, here are some IDEs configurations to run backstage components
 
 #### VS Code
 
+1. Install the [Jest extension](https://marketplace.visualstudio.com/items?itemName=Orta.vscode-jest) for VS Code.
+2. Update `settings.json` in the `.vscode` folder with:
+
 ```jsonc
 {
   "jest.jestCommandLine": "yarn test",
   // In a large repo like the Backstage main repo you likely want to disable
   // watch mode and the initial test run too, leaving just manual and perhaps
   // on-save test runs in place.
-  "jest.autoRun": {
-    "watch": false,
-    "onSave": "test-src-file"
-  }
+  "jest.runMode": "on-save"
 }
 ```
 
-A complete launch configuration for VS Code debugging may look like this:
+3. Add a launch configuration for VS Code in `launch.json` in the `.vscode` folder.
+   A complete configuration for debugging may look like this:
 
 ```jsonc
 {
@@ -653,10 +681,12 @@ A complete launch configuration for VS Code debugging may look like this:
   ],
   "console": "integratedTerminal",
   "internalConsoleOptions": "neverOpen",
-  "disableOptimisticBPs": true,
-  "program": "${workspaceFolder}/node_modules/.bin/backstage-cli"
+  "program": "${workspaceFolder}/node_modules/@backstage/cli/bin/backstage-cli"
 }
 ```
+
+4. The configuration is not for manual runs from the "Run and Debug" view.
+   Instead use the Jest test explorer or the [test's gutter menu](https://github.com/jest-community/vscode-jest#how-to-trigger-a-test-run).
 
 ## Publishing
 

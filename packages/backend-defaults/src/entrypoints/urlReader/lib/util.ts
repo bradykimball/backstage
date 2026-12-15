@@ -14,8 +14,42 @@
  * limitations under the License.
  */
 
-import { PassThrough, Readable } from 'stream';
-import { ReadableStream as WebReadableStream } from 'stream/web';
+import { PassThrough, Readable } from 'node:stream';
+import { ReadableStream as WebReadableStream } from 'node:stream/web';
+
+export function hasDotPathSegments(name: string): boolean {
+  return name.split(/[/\\]/).some(segment => {
+    try {
+      const decoded = decodeURIComponent(segment);
+      return decoded === '..' || decoded === '.';
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function isUrlPathWithoutDotSegments(url: string): boolean {
+  const authoritySeparator = url.indexOf('://');
+  if (authoritySeparator === -1) {
+    return false;
+  }
+
+  const urlRemainder = url.slice(authoritySeparator + 3);
+  const pathStart = urlRemainder.search(/[\\/]/);
+  const suffixStart = urlRemainder.search(/[?#]/);
+  let rawPathname = '';
+  if (pathStart !== -1 && (suffixStart === -1 || pathStart < suffixStart)) {
+    rawPathname = urlRemainder.slice(pathStart).split(/[?#]/, 1)[0];
+  }
+
+  try {
+    return !decodeURIComponent(rawPathname)
+      .split(/[\\/]/)
+      .some(segment => segment === '.' || segment === '..');
+  } catch {
+    return false;
+  }
+}
 
 export function parseLastModified(
   value: string | null | undefined,
@@ -42,7 +76,7 @@ export function responseToReadable(response: Response): Readable {
 // The NodeJS ReadableStream is that fetch returns is super basic and not even
 // iterable. This function converts it to the smarter, iterable stream/web
 // variant instead.
-export function toWeb(
+function toWeb(
   responseBody: ReadableStream<Uint8Array>,
 ): WebReadableStream<Uint8Array> {
   const reader = responseBody.getReader();

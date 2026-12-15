@@ -28,60 +28,18 @@ import {
   RepositoryTreeSchema,
   SimpleUserSchema,
 } from '@gitbeaker/rest';
-import path from 'path';
+import path from 'node:path';
 import { ScmIntegrationRegistry } from '@backstage/integration';
 import { InputError } from '@backstage/errors';
+import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
 import {
-  LoggerService,
-  resolveSafeChildPath,
-} from '@backstage/backend-plugin-api';
-import { createGitlabApi, getErrorMessage } from './helpers';
+  assertValidTargetPath,
+  createGitlabApi,
+  getErrorMessage,
+} from './helpers';
 import { examples } from './gitlabMergeRequest.examples';
-import { createHash } from 'crypto';
 
-function computeSha256(file: SerializedFile): string {
-  const hash = createHash('sha256');
-  hash.update(file.content);
-  return hash.digest('hex');
-}
-
-async function getFileAction(
-  fileInfo: { file: SerializedFile; targetPath?: string },
-  target: { repoID: string; branch: string },
-  api: InstanceType<typeof Gitlab>,
-  logger: LoggerService,
-  remoteFiles: RepositoryTreeSchema[],
-  defaultCommitAction:
-    | 'create'
-    | 'delete'
-    | 'update'
-    | 'skip'
-    | 'auto' = 'auto',
-): Promise<'create' | 'delete' | 'update' | 'skip'> {
-  if (defaultCommitAction === 'auto') {
-    const filePath = path.join(fileInfo.targetPath ?? '', fileInfo.file.path);
-
-    if (remoteFiles?.some(remoteFile => remoteFile.path === filePath)) {
-      try {
-        const targetFile = await api.RepositoryFiles.show(
-          target.repoID,
-          filePath,
-          target.branch,
-        );
-        if (computeSha256(fileInfo.file) === targetFile.content_sha256) {
-          return 'skip';
-        }
-      } catch (error) {
-        logger.warn(
-          `Unable to retrieve detailed information for remote file ${filePath}`,
-        );
-      }
-      return 'update';
-    }
-    return 'create';
-  }
-  return defaultCommitAction;
-}
+import { getFileAction } from '../util';
 
 async function getReviewersFromApprovalRules(
   api: InstanceType<typeof Gitlab>,
@@ -143,8 +101,9 @@ const commitActions = ['create', 'delete', 'update', 'skip', 'auto'] as const;
  */
 export const createPublishGitlabMergeRequestAction = (options: {
   integrations: ScmIntegrationRegistry;
+  requireScmUserCredentials?: boolean;
 }) => {
-  const { integrations } = options;
+  const { integrations, requireScmUserCredentials } = options;
 
   return createTemplateAction({
     id: 'publish:gitlab:merge-request',
@@ -231,6 +190,13 @@ _deprecated_: \`projectid\` passed as query parameters in the \`repoUrl\``,
             .or(z.string().array())
             .optional()
             .describe('Labels with which to tag the created merge request'),
+        autoMerge: z =>
+          z
+            .boolean()
+            .optional()
+            .describe(
+              'Automatically merge the MR when all merge checks succeed. Uses GitLab auto-merge. Default: `false`',
+            ),
       },
       output: {
         targetBranchName: z =>
@@ -255,7 +221,12 @@ _deprecated_: \`projectid\` passed as query parameters in the \`repoUrl\``,
         title,
         token,
         labels,
+        autoMerge,
       } = ctx.input;
+
+      if (targetPath) {
+        assertValidTargetPath(targetPath);
+      }
 
       const { owner, repo, project } = parseRepoUrl(repoUrl, integrations);
       const repoID = project ? project : `${owner}/${repo}`;
@@ -264,6 +235,7 @@ _deprecated_: \`projectid\` passed as query parameters in the \`repoUrl\``,
         integrations,
         token,
         repoUrl,
+        requireScmUserCredentials,
       });
 
       let assigneeId: number | undefined = undefined;
@@ -330,13 +302,15 @@ _deprecated_: \`projectid\` passed as query parameters in the \`repoUrl\``,
         targetBranch = defaultBranch;
       }
 
-      let remoteFiles: RepositoryTreeSchema[] = [];
+      let remoteFiles: RepositoryTreeSchema[] | undefined = [];
       if ((ctx.input.commitAction ?? 'auto') === 'auto') {
         try {
           remoteFiles = await api.Repositories.allRepositoryTrees(repoID, {
             ref: targetBranch,
             recursive: true,
             path: targetPath ?? undefined,
+            // Pages are walked serially via the Link header, and GitLab's default is 20.
+            perPage: 100,
           });
         } catch (e) {
           ctx.logger.warn(
@@ -344,6 +318,9 @@ _deprecated_: \`projectid\` passed as query parameters in the \`repoUrl\``,
               e,
             )}`,
           );
+          if (e.cause?.response?.status !== 404) {
+            remoteFiles = undefined;
+          }
         }
       }
       const actions: CommitAction[] =
@@ -513,6 +490,25 @@ _deprecated_: \`projectid\` passed as query parameters in the \`repoUrl\``,
           return { mrWebUrl };
         },
       });
+      if (autoMerge) {
+        await ctx.checkpoint({
+          key: `auto.merge.mr.${repoID}.${branchName}`,
+          fn: async () => {
+            try {
+              await api.MergeRequests.merge(repoID, mrId, {
+                autoMerge: true,
+              });
+              return null;
+            } catch (e) {
+              throw new InputError(
+                `Enabling auto-merge for merge request ${mrId} failed. ${getErrorMessage(
+                  e,
+                )}`,
+              );
+            }
+          },
+        });
+      }
 
       ctx.output('projectid', repoID);
       ctx.output('targetBranchName', targetBranch);

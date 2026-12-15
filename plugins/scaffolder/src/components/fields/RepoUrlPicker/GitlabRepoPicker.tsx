@@ -13,26 +13,35 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Select, SelectItem } from '@backstage/core-components';
+import { Select as MuiSelect, SelectItem } from '@backstage/core-components';
 import { useApi } from '@backstage/core-plugin-api';
 import { useTranslationRef } from '@backstage/core-plugin-api/alpha';
 import { scaffolderApiRef } from '@backstage/plugin-scaffolder-react';
 import FormControl from '@material-ui/core/FormControl';
 import FormHelperText from '@material-ui/core/FormHelperText';
-import TextField from '@material-ui/core/TextField';
-import Autocomplete from '@material-ui/lab/Autocomplete';
+import MuiTextField from '@material-ui/core/TextField';
+import MuiAutocomplete from '@material-ui/lab/Autocomplete';
 import { useCallback, useState } from 'react';
 import useDebounce from 'react-use/esm/useDebounce';
 import { scaffolderTranslationRef } from '../../../translation';
 import { BaseRepoUrlPickerProps } from './types';
+import { useScaffolderTheme } from '@backstage/plugin-scaffolder-react/alpha';
+import { Select as BuiSelect } from '@backstage/ui';
+import { Autocomplete as BuiAutocomplete } from '../Autocomplete';
+import overrides from '../scaffolderFieldOverrides.module.css';
+import type { Key } from 'react-aria-components';
 
 export const GitlabRepoPicker = (
   props: BaseRepoUrlPickerProps<{
     allowedOwners?: string[];
     allowedRepos?: string[];
     accessToken?: string;
+    ownerLabel?: string;
+    ownerDescription?: string;
+    disableRepoAutocomplete?: boolean;
   }>,
 ) => {
+  const theme = useScaffolderTheme();
   const {
     allowedOwners = [],
     state,
@@ -40,14 +49,14 @@ export const GitlabRepoPicker = (
     rawErrors,
     accessToken,
     isDisabled,
+    ownerLabel,
+    ownerDescription,
+    disableRepoAutocomplete,
   } = props;
   const [availableGroups, setAvailableGroups] = useState<
     { title: string; id: string }[]
   >([]);
   const { t } = useTranslationRef(scaffolderTranslationRef);
-  const ownerItems: SelectItem[] = allowedOwners
-    ? allowedOwners.map(i => ({ label: i, value: i }))
-    : [{ label: 'Loading...', value: 'loading' }];
 
   const { owner, host } = state;
 
@@ -68,12 +77,10 @@ export const GitlabRepoPicker = (
       })
       .then(({ results }) => {
         setAvailableGroups(
-          results.map(r => {
-            return {
-              title: r.title!,
-              id: r.id,
-            };
-          }),
+          results.map(r => ({
+            title: r.title!,
+            id: r.id,
+          })),
         );
       })
       .catch(() => {
@@ -83,9 +90,14 @@ export const GitlabRepoPicker = (
 
   useDebounce(updateAvailableGroups, 500, [updateAvailableGroups]);
 
-  // Update available repositories when client is available and group changes
   const updateAvailableRepositories = useCallback(() => {
-    if (!scaffolderApi.autocomplete || !accessToken || !host || !owner) {
+    if (
+      disableRepoAutocomplete ||
+      !scaffolderApi.autocomplete ||
+      !accessToken ||
+      !host ||
+      !owner
+    ) {
       onChange({ availableRepos: [] });
       return;
     }
@@ -104,17 +116,76 @@ export const GitlabRepoPicker = (
       })
       .then(({ results }) => {
         onChange({
-          availableRepos: results.map(r => {
-            return { name: r.title!, id: r.id };
-          }),
+          availableRepos: results.map(r => ({ name: r.title!, id: r.id })),
         });
       })
       .catch(() => {
         onChange({ availableRepos: [] });
       });
-  }, [scaffolderApi, accessToken, host, owner, onChange, availableGroups]);
+  }, [
+    disableRepoAutocomplete,
+    scaffolderApi,
+    accessToken,
+    host,
+    owner,
+    onChange,
+    availableGroups,
+  ]);
 
   useDebounce(updateAvailableRepositories, 500, [updateAvailableRepositories]);
+
+  if (theme === 'bui') {
+    if (allowedOwners?.length) {
+      const ownerItems = allowedOwners.map(i => ({ label: i, value: i }));
+
+      return (
+        <BuiSelect
+          className={overrides.select}
+          label={ownerLabel ?? t('fields.gitlabRepoPicker.owner.title')}
+          description={
+            ownerDescription ?? t('fields.gitlabRepoPicker.owner.description')
+          }
+          isDisabled={isDisabled || allowedOwners.length === 1}
+          isInvalid={rawErrors?.length > 0 && !owner}
+          selectedKey={owner ?? null}
+          onSelectionChange={(key: Key | null) => {
+            if (key !== null) onChange({ owner: String(key) });
+          }}
+          options={ownerItems}
+          isRequired
+        />
+      );
+    }
+
+    const options = availableGroups.map(group => ({
+      label: group.title,
+      value: group.title,
+    }));
+
+    return (
+      <BuiAutocomplete
+        label={ownerLabel ?? t('fields.gitlabRepoPicker.owner.inputTitle')}
+        description={
+          ownerDescription ?? t('fields.gitlabRepoPicker.owner.description')
+        }
+        inputValue={owner ?? ''}
+        onInputChange={value => onChange({ owner: value })}
+        onSelectionChange={(key: Key | null) => {
+          if (key !== null) {
+            onChange({ owner: String(key) });
+          }
+        }}
+        options={options}
+        isDisabled={isDisabled}
+        isRequired
+        isInvalid={rawErrors?.length > 0 && !owner}
+      />
+    );
+  }
+
+  const ownerItems: SelectItem[] = allowedOwners
+    ? allowedOwners.map(i => ({ label: i, value: i }))
+    : [{ label: 'Loading...', value: 'loading' }];
 
   return (
     <>
@@ -125,9 +196,9 @@ export const GitlabRepoPicker = (
       >
         {allowedOwners?.length ? (
           <>
-            <Select
+            <MuiSelect
               native
-              label={t('fields.gitlabRepoPicker.owner.title')}
+              label={ownerLabel ?? t('fields.gitlabRepoPicker.owner.title')}
               onChange={selected =>
                 onChange({
                   owner: String(
@@ -139,21 +210,20 @@ export const GitlabRepoPicker = (
               selected={owner}
               items={ownerItems}
             />
-            <FormHelperText>
-              {t('fields.gitlabRepoPicker.owner.description')}
-            </FormHelperText>
           </>
         ) : (
-          <Autocomplete
+          <MuiAutocomplete
             value={owner}
             onChange={(_, newValue) => {
               onChange({ owner: newValue || '' });
             }}
             options={availableGroups.map(group => group.title)}
             renderInput={params => (
-              <TextField
+              <MuiTextField
                 {...params}
-                label={t('fields.gitlabRepoPicker.owner.title')}
+                label={
+                  ownerLabel ?? t('fields.gitlabRepoPicker.owner.inputTitle')
+                }
                 disabled={isDisabled}
                 required
               />
@@ -163,6 +233,9 @@ export const GitlabRepoPicker = (
             autoSelect
           />
         )}
+        <FormHelperText>
+          {ownerDescription ?? t('fields.gitlabRepoPicker.owner.description')}
+        </FormHelperText>
       </FormControl>
     </>
   );

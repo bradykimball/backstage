@@ -4,10 +4,7 @@
 
 ```ts
 import { Express as Express_2 } from 'express';
-import { Server } from 'http';
-
-// @public
-export const wrapInOpenApiTestServer: (app: Express_2) => Server | Express_2;
+import { Server } from 'node:http';
 
 // @public
 export function wrapServer(app: Express_2): Promise<Server>;

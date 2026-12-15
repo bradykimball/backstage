@@ -14,29 +14,14 @@
  * limitations under the License.
  */
 
-import { rest } from 'msw';
-import { setupServer } from 'msw/node';
 import { GitLabIntegrationConfig } from './config';
-import { getGitLabFileFetchUrl, getGitLabRequestOptions } from './core';
-
-const worker = setupServer();
+import {
+  getGitLabFileFetchUrl,
+  getGitLabRequestOptions,
+  extractProjectPath,
+} from './core';
 
 describe('gitlab core', () => {
-  beforeAll(() => worker.listen({ onUnhandledRequest: 'error' }));
-  afterAll(() => worker.close());
-  afterEach(() => worker.resetHandlers());
-
-  beforeEach(() => {
-    worker.use(
-      rest.get('*/api/v4/projects/group%2Fproject', (_, res, ctx) =>
-        res(ctx.status(200), ctx.json({ id: 12345 })),
-      ),
-      rest.get('*/api/v4/projects/group%2Fsubgroup%2Fproject', (_, res, ctx) =>
-        res(ctx.status(200), ctx.json({ id: 12345 })),
-      ),
-    );
-  });
-
   const configWithNoToken: GitLabIntegrationConfig = {
     host: 'gitlab.com',
     apiBaseUrl: '<ignored>',
@@ -63,7 +48,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/project/-/blob/branch/folder/file.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -73,7 +58,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/project/-/blob/branch/blob/file.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/blob%2Ffile.yaml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/blob%2Ffile.yaml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -83,7 +68,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/subgroup/project/-/blob/branch/folder/file.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fsubgroup%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -93,7 +78,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/project/-/blob/branch/folder/file.yml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile.yml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -103,7 +88,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/project/-/blob/branch/folder/file with spaces.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile%20with%20spaces.yaml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile%20with%20spaces.yaml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -114,7 +99,7 @@ describe('gitlab core', () => {
           const target =
             'https://gitlab.mycompany.com/group/project/-/blob/branch/folder/file.yaml';
           const fetchUrl =
-            'https://gitlab.mycompany.com/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=branch';
+            'https://gitlab.mycompany.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=branch';
           await expect(
             getGitLabFileFetchUrl(target, configSelfHostedWithoutRelativePath),
           ).resolves.toBe(fetchUrl);
@@ -124,7 +109,7 @@ describe('gitlab core', () => {
           const target =
             'https://gitlab.mycompany.com/group/project/-/blob/branch/folder/file with spaces.yaml';
           const fetchUrl =
-            'https://gitlab.mycompany.com/api/v4/projects/12345/repository/files/folder%2Ffile%20with%20spaces.yaml/raw?ref=branch';
+            'https://gitlab.mycompany.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile%20with%20spaces.yaml/raw?ref=branch';
           await expect(
             getGitLabFileFetchUrl(target, configSelfHostedWithoutRelativePath),
           ).resolves.toBe(fetchUrl);
@@ -135,7 +120,7 @@ describe('gitlab core', () => {
             const target =
               'https://gitlab.mycompany.com/gitlab/group/project/-/blob/branch/folder/file.yaml';
             const fetchUrl =
-              'https://gitlab.mycompany.com/gitlab/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=branch';
+              'https://gitlab.mycompany.com/gitlab/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=branch';
             await expect(
               getGitLabFileFetchUrl(target, configSelfHosteWithRelativePath),
             ).resolves.toBe(fetchUrl);
@@ -145,7 +130,7 @@ describe('gitlab core', () => {
             const target =
               'https://gitlab.mycompany.com/gitlab/group/project/-/blob/branch/folder/file with spaces.yaml';
             const fetchUrl =
-              'https://gitlab.mycompany.com/gitlab/api/v4/projects/12345/repository/files/folder%2Ffile%20with%20spaces.yaml/raw?ref=branch';
+              'https://gitlab.mycompany.com/gitlab/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile%20with%20spaces.yaml/raw?ref=branch';
             await expect(
               getGitLabFileFetchUrl(target, configSelfHosteWithRelativePath),
             ).resolves.toBe(fetchUrl);
@@ -159,7 +144,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/project/blob/branch/folder/file.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -169,7 +154,7 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/subgroup/project/blob/branch/folder/file.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=branch';
+          'https://gitlab.com/api/v4/projects/group%2Fsubgroup%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=branch';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -179,7 +164,49 @@ describe('gitlab core', () => {
         const target =
           'https://gitlab.com/group/project/blob/blob/folder/file.yaml';
         const fetchUrl =
-          'https://gitlab.com/api/v4/projects/12345/repository/files/folder%2Ffile.yaml/raw?ref=blob';
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=blob';
+        await expect(
+          getGitLabFileFetchUrl(target, configWithNoToken),
+        ).resolves.toBe(fetchUrl);
+      });
+    });
+
+    describe('when the branch name contains special characters', () => {
+      it('encodes a branch containing an ampersand so it is not split into another query parameter', async () => {
+        const target =
+          'https://gitlab.com/group/project/-/blob/foo&bar/folder/file.yaml';
+        const fetchUrl =
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=foo%26bar';
+        await expect(
+          getGitLabFileFetchUrl(target, configWithNoToken),
+        ).resolves.toBe(fetchUrl);
+      });
+
+      it('encodes a branch containing a plus sign so it is not decoded as a space', async () => {
+        const target =
+          'https://gitlab.com/group/project/-/blob/foo+bar/folder/file.yaml';
+        const fetchUrl =
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=foo%2Bbar';
+        await expect(
+          getGitLabFileFetchUrl(target, configWithNoToken),
+        ).resolves.toBe(fetchUrl);
+      });
+
+      it('encodes a branch containing a space', async () => {
+        const target =
+          'https://gitlab.com/group/project/-/blob/my branch/folder/file.yaml';
+        const fetchUrl =
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=my+branch';
+        await expect(
+          getGitLabFileFetchUrl(target, configWithNoToken),
+        ).resolves.toBe(fetchUrl);
+      });
+
+      it('leaves an already-encoded branch name intact', async () => {
+        const target =
+          'https://gitlab.com/group/project/-/blob/release%2Fv1/folder/file.yaml';
+        const fetchUrl =
+          'https://gitlab.com/api/v4/projects/group%2Fproject/repository/files/folder%2Ffile.yaml/raw?ref=release%2Fv1';
         await expect(
           getGitLabFileFetchUrl(target, configWithNoToken),
         ).resolves.toBe(fetchUrl);
@@ -187,8 +214,65 @@ describe('gitlab core', () => {
     });
   });
 
+  describe('extractProjectPath', () => {
+    it('extracts project path from scoped route', () => {
+      const target =
+        'https://gitlab.com/group/project/-/blob/branch/folder/file.yaml';
+      expect(extractProjectPath(target, configWithNoToken)).toBe(
+        'group/project',
+      );
+    });
+
+    it('extracts project path from subgroup', () => {
+      const target =
+        'https://gitlab.com/group/subgroup/project/-/blob/branch/folder/file.yaml';
+      expect(extractProjectPath(target, configWithNoToken)).toBe(
+        'group/subgroup/project',
+      );
+    });
+
+    it('extracts project path from unscoped route', () => {
+      const target =
+        'https://gitlab.com/group/project/blob/branch/folder/file.yaml';
+      expect(extractProjectPath(target, configWithNoToken)).toBe(
+        'group/project',
+      );
+    });
+
+    it('extracts project path from self-hosted gitlab with relative path', () => {
+      const target =
+        'https://gitlab.mycompany.com/gitlab/group/project/-/blob/branch/folder/file.yaml';
+      expect(extractProjectPath(target, configSelfHosteWithRelativePath)).toBe(
+        'group/project',
+      );
+    });
+
+    it('requires the configured relative path to be a pathname prefix', () => {
+      const validTarget =
+        'https://gitlab.mycompany.com/gitlab/group/gitlab-project/-/blob/branch/folder/file.yaml';
+      expect(
+        extractProjectPath(validTarget, configSelfHosteWithRelativePath),
+      ).toBe('group/gitlab-project');
+
+      const invalidTarget =
+        'https://gitlab.mycompany.com/group/gitlab/project/-/blob/branch/folder/file.yaml';
+      expect(() =>
+        extractProjectPath(invalidTarget, configSelfHosteWithRelativePath),
+      ).toThrow(
+        'Failed extracting project path from /group/gitlab/project/-/blob/branch/folder/file.yaml. Url path must start with /gitlab/.',
+      );
+    });
+
+    it('throws error for invalid URLs without blob path', () => {
+      const target = 'https://gitlab.com/some/random/endpoint';
+      expect(() => extractProjectPath(target, configWithNoToken)).toThrow(
+        'Failed extracting project path from /some/random/endpoint. Url path must include /blob/.',
+      );
+    });
+  });
+
   describe('getGitLabRequestOptions', () => {
-    it('should return Authorization bearer header when a token is provided', () => {
+    it('should return Authorization bearer header when a token is provided', async () => {
       const token = '1234567890';
       const result = getGitLabRequestOptions(
         configSelfHosteWithRelativePath,
@@ -202,7 +286,7 @@ describe('gitlab core', () => {
       });
     });
 
-    it('should return Authorization bearer header using the config token when no token is provided', () => {
+    it('should return Authorization bearer header using the config token when no token is provided', async () => {
       const result = getGitLabRequestOptions(configSelfHosteWithRelativePath);
 
       expect(result).toEqual({

@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { ConnectionOptions as TLSConnectionOptions } from 'tls';
+import type { ConnectionOptions as TLSConnectionOptions } from 'node:tls';
 
 /**
  * Typeguard to differentiate ElasticSearch client options which are compatible
@@ -193,7 +193,9 @@ export interface ElasticSearchConnectionConstructor {
     ALIVE: string;
     DEAD: string;
   };
-  roles: {
+  // The Elasticsearch v8 client exposes connection roles as an instance
+  // property rather than a static, so this is optional for compatibility.
+  roles?: {
     MASTER: string;
     DATA: string;
     INGEST: string;

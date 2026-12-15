@@ -13,12 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { SignInPageBlueprint } from '@backstage/frontend-plugin-api';
-import { SignInPage } from '@backstage/core-components';
+import { SignInPageBlueprint } from '@backstage/plugin-app-react';
 
 export const DefaultSignInPage = SignInPageBlueprint.make({
   params: {
-    loader: async () => props =>
-      <SignInPage {...props} providers={['guest']} />,
+    loader: async () => {
+      const { SignInPage } = await import('@backstage/core-components');
+      return props => <SignInPage {...props} providers={['guest']} />;
+    },
   },
 });

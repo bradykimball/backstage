@@ -22,6 +22,7 @@ import {
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
+  S3ServiceException,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { Entity, DEFAULT_NAMESPACE } from '@backstage/catalog-model';
@@ -31,22 +32,114 @@ import {
   AwsCredentialProviderOptions,
   DefaultAwsCredentialsManager,
 } from '@backstage/integration-aws-node';
-import { mockClient, AwsClientStub } from 'aws-sdk-client-mock';
 import express from 'express';
 import request from 'supertest';
-import path from 'path';
+import path from 'node:path';
 import fs from 'fs-extra';
 import { AwsS3Publish } from './awsS3';
-import { Readable } from 'stream';
+import { Readable } from 'node:stream';
+import http from 'node:http';
+import { AddressInfo } from 'node:net';
+import { once } from 'node:events';
 import {
   createMockDirectory,
   mockServices,
 } from '@backstage/backend-test-utils';
 
-const env = process.env;
-let s3Mock: AwsClientStub<S3Client>;
+jest.setTimeout(30_000);
 
-const mockDir = createMockDirectory();
+const env = process.env;
+// Create a new MockDirectory for each test to avoid Windows file locking issues
+let mockDir: ReturnType<typeof createMockDirectory>;
+
+const s3SendMock = jest.fn();
+
+async function defaultS3SendImplementation(command: unknown) {
+  if (command instanceof HeadObjectCommand) {
+    if (!fs.pathExistsSync(mockDir.resolve(command.input.Key!))) {
+      throw new Error('File does not exist');
+    }
+    return {};
+  }
+
+  if (command instanceof GetObjectCommand) {
+    if (fs.pathExistsSync(mockDir.resolve(command.input.Key!))) {
+      return {
+        Body: Readable.from(
+          fs.readFileSync(mockDir.resolve(command.input.Key!)),
+        ),
+      };
+    }
+
+    throw new Error(`The file ${command.input.Key} does not exist!`);
+  }
+
+  if (command instanceof HeadBucketCommand) {
+    if (command.input.Bucket === 'errorBucket') {
+      throw new Error('Bucket does not exist');
+    }
+    return {};
+  }
+
+  if (command instanceof ListObjectsV2Command) {
+    if (
+      command.input.Bucket === 'delete_stale_files_success' ||
+      command.input.Bucket === 'delete_stale_files_error'
+    ) {
+      return {
+        Contents: [{ Key: 'stale_file.png' }],
+      };
+    }
+    return {};
+  }
+
+  if (command instanceof DeleteObjectCommand) {
+    if (command.input.Bucket === 'delete_stale_files_error') {
+      throw new Error('Message');
+    }
+    return {};
+  }
+
+  if (command instanceof UploadPartCommand) {
+    throw new Error('UploadPartCommand is not mocked');
+  }
+
+  if (command instanceof PutObjectCommand) {
+    // Body can be undefined in tests; ensure it's a valid MockDirectoryContent value
+    mockDir.addContent({
+      [command.input.Key!]: (command.input.Body ?? '') as any,
+    });
+    return {};
+  }
+
+  throw new Error(
+    `No mock for ${
+      (command as { constructor: { name: string } }).constructor.name
+    }`,
+  );
+}
+
+function mockDefaultS3Send() {
+  s3SendMock.mockImplementation(defaultS3SendImplementation);
+}
+
+function mockListObjectsRetry(
+  error: S3ServiceException,
+  resolveValue: { Contents: [] } = { Contents: [] },
+) {
+  let listObjectsCallCount = 0;
+  s3SendMock.mockImplementation(async command => {
+    if (command instanceof ListObjectsV2Command) {
+      listObjectsCallCount++;
+      if (listObjectsCallCount === 1) {
+        throw error;
+      }
+      return resolveValue;
+    }
+
+    return defaultS3SendImplementation(command);
+  });
+}
 
 function getMockCredentialProvider(): Promise<AwsCredentialProvider> {
   return Promise.resolve({
@@ -132,6 +225,8 @@ const createPublisherFromConfig = async ({
 };
 
 describe('AwsS3Publish', () => {
+  let s3SendSpy: jest.SpyInstance;
+
   const entity = {
     apiVersion: '1',
     kind: 'Component',
@@ -155,7 +250,7 @@ describe('AwsS3Publish', () => {
     build_timestamp: 612741599,
   };
 
-  const directory = getEntityRootDir(entity);
+  let directory: string;
 
   const files = {
     'index.html': '',
@@ -176,7 +271,7 @@ describe('AwsS3Publish', () => {
     },
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env = { ...env };
     process.env.AWS_REGION = 'us-west-2';
 
@@ -185,62 +280,25 @@ describe('AwsS3Publish', () => {
       getMockCredentialProvider(),
     );
 
+    // Create a fresh mockdirectory for each test to avoid windows file locking
+    mockDir = createMockDirectory();
+    // Calculate directory path with the new mockDir instance
+    directory = getEntityRootDir(entity);
+
+    // Set up the test files
     mockDir.setContent({
       [directory]: files,
     });
 
-    s3Mock = mockClient(S3Client);
-
-    s3Mock.on(HeadObjectCommand).callsFake(input => {
-      if (!fs.pathExistsSync(mockDir.resolve(input.Key))) {
-        throw new Error('File does not exist');
-      }
-      return {};
-    });
-
-    s3Mock.on(GetObjectCommand).callsFake(input => {
-      if (fs.pathExistsSync(mockDir.resolve(input.Key))) {
-        return {
-          Body: Readable.from(fs.readFileSync(mockDir.resolve(input.Key))),
-        };
-      }
-
-      throw new Error(`The file ${input.Key} does not exist!`);
-    });
-
-    s3Mock.on(HeadBucketCommand).callsFake(input => {
-      if (input.Bucket === 'errorBucket') {
-        throw new Error('Bucket does not exist');
-      }
-      return {};
-    });
-
-    s3Mock.on(ListObjectsV2Command).callsFake(input => {
-      if (
-        input.Bucket === 'delete_stale_files_success' ||
-        input.Bucket === 'delete_stale_files_error'
-      ) {
-        return {
-          Contents: [{ Key: 'stale_file.png' }],
-        };
-      }
-      return {};
-    });
-
-    s3Mock.on(DeleteObjectCommand).callsFake(input => {
-      if (input.Bucket === 'delete_stale_files_error') {
-        throw new Error('Message');
-      }
-      return {};
-    });
-
-    s3Mock.on(UploadPartCommand).rejects();
-    s3Mock.on(PutObjectCommand).callsFake(input => {
-      mockDir.addContent({ [input.Key]: input.Body });
-    });
+    s3SendSpy = jest
+      .spyOn(S3Client.prototype, 'send')
+      .mockImplementation(s3SendMock);
+    mockDefaultS3Send();
   });
 
   afterEach(() => {
+    s3SendSpy?.mockRestore();
+    s3SendMock.mockReset();
     process.env = env;
   });
 
@@ -270,25 +328,375 @@ describe('AwsS3Publish', () => {
       expect(getCredProviderMock).toHaveBeenCalledTimes(1);
     });
 
-    it('should fall back to deprecated method of retrieving credentials', async () => {
+    it('should use aws.accounts over integrations.awsS3 if both are provided', async () => {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('@aws-sdk/client-s3', () => ({
+          ...jest.requireActual('@aws-sdk/client-s3'),
+          S3Client: jest.fn(),
+        }));
+
+        const { S3Client: MockS3Client } = require('@aws-sdk/client-s3');
+        const { AwsS3Publish: IsolatedAwsS3Publish } = require('./awsS3');
+        const mockConfig = new ConfigReader({
+          techdocs: {
+            publisher: {
+              type: 'awsS3',
+              awsS3: {
+                accountId: '111111111111',
+                bucketName: 'bucketName',
+                bucketRootPath: '/',
+              },
+            },
+          },
+          integrations: {
+            awsS3: [
+              {
+                accessKeyId: 'access-key-from-integrations',
+                secretAccessKey: 'secret-access-key-from-integrations',
+              },
+            ],
+          },
+          aws: {
+            accounts: [
+              {
+                accountId: '111111111111',
+                accessKeyId: 'access-key-from-aws',
+                secretAccessKey: 'secret-access-key-from-aws',
+              },
+            ],
+          },
+        });
+
+        await IsolatedAwsS3Publish.fromConfig(mockConfig, logger);
+        expect(getCredProviderMock).toHaveBeenCalledTimes(0);
+        expect(MockS3Client).toHaveBeenCalledTimes(1);
+        await expect(
+          MockS3Client.mock.calls[0][0]!.credentialDefaultProvider!(
+            undefined!,
+          )(),
+        ).resolves.toEqual({
+          accessKeyId: 'access-key-from-aws',
+          secretAccessKey: 'secret-access-key-from-aws',
+        });
+      });
+    });
+
+    it('should use awsS3.credentials if they are provided', async () => {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('@aws-sdk/client-s3', () => ({
+          ...jest.requireActual('@aws-sdk/client-s3'),
+          S3Client: jest.fn(),
+        }));
+
+        const { S3Client: MockS3Client } = require('@aws-sdk/client-s3');
+        const { AwsS3Publish: IsolatedAwsS3Publish } = require('./awsS3');
+        const mockConfig = new ConfigReader({
+          techdocs: {
+            publisher: {
+              type: 'awsS3',
+              awsS3: {
+                credentials: {
+                  accessKeyId: 'accessKeyId',
+                  secretAccessKey: 'secretAccessKey',
+                },
+                bucketName: 'bucketName',
+                bucketRootPath: '/',
+              },
+            },
+          },
+          integrations: {
+            awsS3: [
+              {
+                accessKeyId: 'access-key-from-integrations',
+                secretAccessKey: 'secret-access-key-from-integrations',
+              },
+            ],
+          },
+        });
+
+        await IsolatedAwsS3Publish.fromConfig(mockConfig, logger);
+        expect(getCredProviderMock).toHaveBeenCalledTimes(0);
+        expect(MockS3Client).toHaveBeenCalledTimes(1);
+        await expect(
+          MockS3Client.mock.calls[0][0]!.credentialDefaultProvider!(
+            undefined!,
+          )(),
+        ).resolves.toEqual({
+          accessKeyId: 'accessKeyId',
+          secretAccessKey: 'secretAccessKey',
+        });
+      });
+    });
+
+    it('should use credentials from integrations if awsS3.credentials is not provided', async () => {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('@aws-sdk/client-s3', () => ({
+          ...jest.requireActual('@aws-sdk/client-s3'),
+          S3Client: jest.fn(),
+        }));
+
+        const { S3Client: MockS3Client } = require('@aws-sdk/client-s3');
+        const { AwsS3Publish: IsolatedAwsS3Publish } = require('./awsS3');
+
+        const mockConfig = new ConfigReader({
+          techdocs: {
+            publisher: {
+              type: 'awsS3',
+              awsS3: {
+                credentials: {},
+                bucketName: 'bucketName',
+                bucketRootPath: '/',
+              },
+            },
+          },
+          integrations: {
+            awsS3: [
+              {
+                accessKeyId: 'access-key-from-integrations',
+                secretAccessKey: 'secret-access-key-from-integrations',
+              },
+            ],
+          },
+        });
+
+        await IsolatedAwsS3Publish.fromConfig(mockConfig, logger);
+        expect(getCredProviderMock).toHaveBeenCalledTimes(0);
+        expect(MockS3Client).toHaveBeenCalledTimes(1);
+        await expect(
+          MockS3Client.mock.calls[0][0]!.credentialDefaultProvider!(
+            undefined!,
+          )(),
+        ).resolves.toEqual({
+          accessKeyId: 'access-key-from-integrations',
+          secretAccessKey: 'secret-access-key-from-integrations',
+        });
+      });
+    });
+
+    it('should retrieve default credentials if multiple integrations are present', async () => {
       const mockConfig = new ConfigReader({
         techdocs: {
           publisher: {
             type: 'awsS3',
             awsS3: {
-              credentials: {
-                accessKeyId: 'accessKeyId',
-                secretAccessKey: 'secretAccessKey',
-              },
+              credentials: {},
               bucketName: 'bucketName',
               bucketRootPath: '/',
             },
           },
         },
+        integrations: {
+          awsS3: [
+            {
+              accessKeyId: 'access-key-from-integrations',
+              secretAccessKey: 'secret-access-key-from-integrations',
+            },
+            {
+              accessKeyId: 'access-key-from-integrations-2',
+              secretAccessKey: 'secret-access-key-from-integrations-2',
+            },
+          ],
+        },
       });
 
       await AwsS3Publish.fromConfig(mockConfig, logger);
-      expect(getCredProviderMock).toHaveBeenCalledTimes(0);
+      expect(getCredProviderMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('should retrieve the target integration if multiple integrations are provided and credentials are not provided', async () => {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('@aws-sdk/client-s3', () => ({
+          ...jest.requireActual('@aws-sdk/client-s3'),
+          S3Client: jest.fn(),
+        }));
+
+        const { S3Client: MockS3Client } = require('@aws-sdk/client-s3');
+        const { AwsS3Publish: IsolatedAwsS3Publish } = require('./awsS3');
+
+        const mockConfig = new ConfigReader({
+          techdocs: {
+            publisher: {
+              type: 'awsS3',
+              awsS3: {
+                credentials: {
+                  accessKeyId: 'access-key-from-integrations-2',
+                },
+                bucketName: 'bucketName',
+                bucketRootPath: '/',
+              },
+            },
+          },
+          integrations: {
+            awsS3: [
+              {
+                accessKeyId: 'access-key-from-integrations',
+                secretAccessKey: 'secret-access-key-from-integrations',
+              },
+              {
+                accessKeyId: 'access-key-from-integrations-2',
+                secretAccessKey: 'secret-access-key-from-integrations-2',
+              },
+            ],
+          },
+        });
+
+        await IsolatedAwsS3Publish.fromConfig(mockConfig, logger);
+        expect(getCredProviderMock).toHaveBeenCalledTimes(0);
+        expect(MockS3Client).toHaveBeenCalledTimes(1);
+        await expect(
+          MockS3Client.mock.calls[0][0]!.credentialDefaultProvider!(
+            undefined!,
+          )(),
+        ).resolves.toEqual({
+          accessKeyId: 'access-key-from-integrations-2',
+          secretAccessKey: 'secret-access-key-from-integrations-2',
+        });
+      });
+    });
+  });
+
+  describe('retry mechanism', () => {
+    it('should retry with custom retry strategy', async () => {
+      const publisher = await createPublisherFromConfig();
+      const customRetryStrategy = jest.fn(error => {
+        return error.name === 'NetworkingError';
+      });
+
+      mockListObjectsRetry(
+        new S3ServiceException({
+          name: 'NetworkingError',
+          $fault: 'client',
+          $metadata: {},
+        }),
+      );
+
+      await (publisher as AwsS3Publish).retryOperation(
+        async () => {
+          const command = new ListObjectsV2Command({ Bucket: 'bucketName' });
+          return (publisher as AwsS3Publish).storageClient.send(command);
+        },
+        'TestOperation',
+        3,
+        customRetryStrategy,
+      );
+
+      expect(customRetryStrategy).toHaveBeenCalled();
+    });
+
+    it('should use default retry strategy when no custom strategy provided', async () => {
+      const publisher = await createPublisherFromConfig();
+      mockListObjectsRetry(
+        new S3ServiceException({
+          name: 'RequestTimeout',
+          $fault: 'client',
+          $metadata: {},
+        }),
+      );
+
+      await (publisher as AwsS3Publish).retryOperation(
+        async () => {
+          const command = new ListObjectsV2Command({ Bucket: 'bucketName' });
+          return (publisher as AwsS3Publish).storageClient.send(command);
+        },
+        'TestOperation',
+        3,
+      );
+
+      expect(s3SendMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('should retry on server errors (5xx)', async () => {
+      const publisher = await createPublisherFromConfig();
+      mockListObjectsRetry(
+        new S3ServiceException({
+          name: 'InternalError',
+          $fault: 'server',
+          $metadata: { httpStatusCode: 500 },
+        }),
+      );
+
+      await (publisher as AwsS3Publish).retryOperation(
+        async () => {
+          const command = new ListObjectsV2Command({ Bucket: 'bucketName' });
+          return (publisher as AwsS3Publish).storageClient.send(command);
+        },
+        'TestOperation',
+        3,
+      );
+
+      expect(s3SendMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('should retry on specific 4xx errors that are transient', async () => {
+      const publisher = await createPublisherFromConfig();
+      mockListObjectsRetry(
+        new S3ServiceException({
+          name: 'RequestTimeout',
+          $fault: 'client',
+          $metadata: { httpStatusCode: 408 },
+        }),
+      );
+
+      await (publisher as AwsS3Publish).retryOperation(
+        async () => {
+          const command = new ListObjectsV2Command({ Bucket: 'bucketName' });
+          return (publisher as AwsS3Publish).storageClient.send(command);
+        },
+        'TestOperation',
+        3,
+      );
+
+      expect(s3SendMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('should use exact error code matching for transient errors', async () => {
+      const publisher = await createPublisherFromConfig();
+      // Test that ConnectionError (exact match) is retried, but ConnectionErrorSomething (substring) is not
+      mockListObjectsRetry(
+        new S3ServiceException({
+          name: 'ConnectionError',
+          $fault: 'client',
+          $metadata: {},
+        }),
+      );
+
+      await (publisher as AwsS3Publish).retryOperation(
+        async () => {
+          const command = new ListObjectsV2Command({ Bucket: 'bucketName' });
+          return (publisher as AwsS3Publish).storageClient.send(command);
+        },
+        'TestOperation',
+        3,
+      );
+
+      expect(s3SendMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('should apply exponential backoff with correct calculation', async () => {
+      const publisher = await createPublisherFromConfig();
+      const startTime = Date.now();
+
+      mockListObjectsRetry(
+        new S3ServiceException({
+          name: 'SlowDown',
+          $fault: 'server',
+          $metadata: {},
+        }),
+      );
+
+      await (publisher as AwsS3Publish).retryOperation(
+        async () => {
+          const command = new ListObjectsV2Command({ Bucket: 'bucketName' });
+          return (publisher as AwsS3Publish).storageClient.send(command);
+        },
+        'TestOperation',
+        3,
+      );
+
+      const elapsedTime = Date.now() - startTime;
+      // First attempt fails, then backoff with baseDelay * 2^(attempt-1) = 1000 * 2^0 = 1000ms minimum
+      // Adding jitter (0-1000ms), so we expect at least 1000ms total
+      expect(elapsedTime).toBeGreaterThanOrEqual(900);
     });
   });
 
@@ -405,9 +813,49 @@ describe('AwsS3Publish', () => {
         bucketName: bucketName,
       });
       await publisher.publish({ entity, directory });
-      expect(loggerInfoSpy).toHaveBeenLastCalledWith(
+      expect(loggerInfoSpy).toHaveBeenCalledWith(
         `Successfully deleted stale files for Entity ${entity.metadata.name}. Total number of files: 1`,
       );
+    });
+
+    it('should paginate when finding stale files to delete', async () => {
+      let listObjectsCallCount = 0;
+      s3SendMock.mockImplementation(async command => {
+        if (command instanceof ListObjectsV2Command) {
+          listObjectsCallCount++;
+          if (listObjectsCallCount === 1) {
+            return {
+              Contents: [{ Key: 'default/component/backstage/index.html' }],
+              NextContinuationToken: 'next-page',
+            };
+          }
+          return {
+            Contents: [{ Key: 'default/component/backstage/stale-file.png' }],
+          };
+        }
+
+        return defaultS3SendImplementation(command);
+      });
+
+      const publisher = await createPublisherFromConfig();
+      await publisher.publish({ entity, directory });
+
+      const listObjectsCalls = s3SendMock.mock.calls.filter(
+        ([command]) => command instanceof ListObjectsV2Command,
+      );
+      expect(listObjectsCalls).toHaveLength(2);
+      expect(listObjectsCalls[1][0].input).toEqual({
+        Bucket: 'bucketName',
+        ContinuationToken: 'next-page',
+        Prefix: 'default/component/backstage/',
+      });
+      const deleteObjectCalls = s3SendMock.mock.calls.filter(
+        ([command]) => command instanceof DeleteObjectCommand,
+      );
+      expect(deleteObjectCalls[0][0].input).toEqual({
+        Bucket: 'bucketName',
+        Key: 'default/component/backstage/stale-file.png',
+      });
     });
 
     it('should log error when the stale files deletion fails', async () => {
@@ -549,10 +997,13 @@ describe('AwsS3Publish', () => {
     });
 
     it('should return an error if the techdocs_metadata.json file cannot be read from stream', async () => {
-      s3Mock.on(GetObjectCommand).callsFake(_ => {
-        return {
-          Body: new ErrorReadable('No stream!'),
-        };
+      s3SendMock.mockImplementation(async command => {
+        if (command instanceof GetObjectCommand) {
+          return {
+            Body: new ErrorReadable('No stream!'),
+          };
+        }
+        return defaultS3SendImplementation(command);
       });
 
       const publisher = await createPublisherFromConfig();
@@ -688,10 +1139,13 @@ describe('AwsS3Publish', () => {
     });
 
     it('should return 404 if file cannot be read from stream', async () => {
-      s3Mock.on(GetObjectCommand).callsFake(_ => {
-        return {
-          Body: new ErrorReadable('No stream!'),
-        };
+      s3SendMock.mockImplementation(async command => {
+        if (command instanceof GetObjectCommand) {
+          return {
+            Body: new ErrorReadable('No stream!'),
+          };
+        }
+        return defaultS3SendImplementation(command);
       });
 
       const response = await request(app).get(
@@ -702,6 +1156,40 @@ describe('AwsS3Publish', () => {
       expect(Buffer.from(response.text).toString('utf8')).toEqual(
         'File Not Found',
       );
+    });
+
+    it('should release the S3 object stream if the client disconnects early', async () => {
+      // Simulates an object that is still being downloaded from S3
+      const body = new Readable({ read() {} });
+      body.push('partial content');
+      s3SendMock.mockImplementation(async command => {
+        if (command instanceof GetObjectCommand) {
+          return { Body: body };
+        }
+        return defaultS3SendImplementation(command);
+      });
+
+      const server = app.listen(0);
+      try {
+        const { port } = server.address() as AddressInfo;
+        await new Promise<void>(resolve => {
+          const req = http.get(
+            `http://localhost:${port}/${entityTripletPath}/index.html`,
+            res => {
+              res.once('data', () => {
+                req.destroy();
+                resolve();
+              });
+            },
+          );
+          req.on('error', () => {});
+        });
+
+        await once(body, 'close');
+        expect(body.destroyed).toBe(true);
+      } finally {
+        await once(server.close(), 'close');
+      }
     });
   });
 });

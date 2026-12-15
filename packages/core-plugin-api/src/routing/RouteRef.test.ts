@@ -16,6 +16,8 @@
 
 import { AnyParams, RouteRef, ParamKeys } from './types';
 import { createRouteRef } from './RouteRef';
+import { RouteResolutionApi, RouteFunc } from '@backstage/frontend-plugin-api';
+import { mockApis } from '@backstage/frontend-test-utils';
 
 describe('RouteRef', () => {
   it('should be created', () => {
@@ -23,7 +25,9 @@ describe('RouteRef', () => {
       id: 'my-route-ref',
     });
     expect(routeRef.params).toEqual([]);
-    expect(String(routeRef)).toBe('routeRef{type=absolute,id=my-route-ref}');
+    expect(String(routeRef)).toMatch(
+      /^routeRef\{type=absolute,id=my-route-ref\}$/,
+    );
   });
 
   it('should be created with params', () => {
@@ -94,5 +98,39 @@ describe('RouteRef', () => {
     validateType<ParamKeys<undefined>>([]);
 
     expect(true).toBeDefined();
+  });
+
+  describe('with new frontend system', () => {
+    const routeResolutionApi: RouteResolutionApi =
+      mockApis.routeResolution.mock();
+
+    function expectType<T>(): <U>(
+      v: U,
+    ) => [T, U] extends [U, T] ? { ok(): void } : { invalid: U } {
+      return () => ({ ok() {} } as any);
+    }
+
+    it('should resolve routes correctly', () => {
+      expectType<RouteFunc<undefined> | undefined>()(
+        routeResolutionApi.resolve(createRouteRef({ id: '1' })),
+      ).ok();
+      expectType<RouteFunc<undefined> | undefined>()(
+        routeResolutionApi.resolve(createRouteRef({ id: '1' })),
+      ).ok();
+      expectType<RouteFunc<undefined> | undefined>()(
+        routeResolutionApi.resolve(createRouteRef({ id: '1', params: [] })),
+      ).ok();
+
+      expectType<RouteFunc<{ x: string }> | undefined>()(
+        routeResolutionApi.resolve(createRouteRef({ id: '1', params: ['x'] })),
+      ).ok();
+      expectType<RouteFunc<{ x: string; y: string }> | undefined>()(
+        routeResolutionApi.resolve(
+          createRouteRef({ id: '1', params: ['x', 'y'] }),
+        ),
+      ).ok();
+
+      expect(1).toBe(1);
+    });
   });
 });

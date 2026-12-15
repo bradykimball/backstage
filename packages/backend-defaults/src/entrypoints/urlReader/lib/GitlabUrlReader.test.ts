@@ -21,9 +21,9 @@ import {
   registerMswTestHooks,
 } from '@backstage/backend-test-utils';
 import fs from 'fs-extra';
-import { rest } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import path from 'path';
+import path from 'node:path';
 import { GitlabUrlReader } from './GitlabUrlReader';
 import { DefaultReadTreeResponseFactory } from './tree';
 import { NotFoundError, NotModifiedError } from '@backstage/errors';
@@ -69,6 +69,22 @@ const hostedGitlabProcessor = new GitlabUrlReader(
   { treeResponseFactory },
 );
 
+const relativePathGitlabIntegration = new GitLabIntegration(
+  readGitLabIntegrationConfig(
+    new ConfigReader({
+      host: 'gitlab.mycompany.com',
+      apiBaseUrl: 'https://gitlab.mycompany.com/gitlab/api/v4',
+      baseUrl: 'https://gitlab.mycompany.com/gitlab',
+      token: 'gl-dummy-token',
+    }),
+  ),
+);
+
+const relativePathGitlabProcessor = new GitlabUrlReader(
+  relativePathGitlabIntegration,
+  { treeResponseFactory },
+);
+
 describe('GitlabUrlReader', () => {
   beforeEach(mockDir.clear);
 
@@ -78,17 +94,11 @@ describe('GitlabUrlReader', () => {
   describe('read', () => {
     beforeEach(() => {
       worker.use(
-        rest.get('*/api/v4/projects/:name', (_, res, ctx) =>
-          res(ctx.status(200), ctx.json({ id: 12345 })),
-        ),
-        rest.get('*', (req, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.json({
-              url: req.url.toString(),
-              headers: req.headers.all(),
-            }),
-          ),
+        http.get('*', ({ request }) =>
+          HttpResponse.json({
+            url: request.url.toString(),
+            headers: Object.fromEntries(request.headers.entries()),
+          }),
         ),
       );
     });
@@ -107,14 +117,14 @@ describe('GitlabUrlReader', () => {
         url: 'https://gitlab.com/groupA/teams/teamA/subgroupA/repoA/-/blob/branch/my/path/to/file.yaml',
         config: createConfig(),
         response: expect.objectContaining({
-          url: 'https://gitlab.com/api/v4/projects/12345/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
+          url: 'https://gitlab.com/api/v4/projects/groupA%2Fteams%2FteamA%2FsubgroupA%2FrepoA/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
         }),
       },
       {
         url: 'https://gitlab.example.com/groupA/teams/teamA/subgroupA/repoA/-/blob/branch/my/path/to/file.yaml',
         config: createConfig('0123456789'),
         response: expect.objectContaining({
-          url: 'https://gitlab.example.com/api/v4/projects/12345/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
+          url: 'https://gitlab.example.com/api/v4/projects/groupA%2Fteams%2FteamA%2FsubgroupA%2FrepoA/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
           headers: expect.objectContaining({
             authorization: 'Bearer 0123456789',
           }),
@@ -124,7 +134,7 @@ describe('GitlabUrlReader', () => {
         url: 'https://gitlab.com/groupA/teams/teamA/repoA/-/blob/branch/my/path/to/file.yaml', // Repo not in subgroup
         config: createConfig(),
         response: expect.objectContaining({
-          url: 'https://gitlab.com/api/v4/projects/12345/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
+          url: 'https://gitlab.com/api/v4/projects/groupA%2Fteams%2FteamA%2FrepoA/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
         }),
       },
 
@@ -133,7 +143,7 @@ describe('GitlabUrlReader', () => {
         url: 'https://gitlab.example.com/a/b/blob/master/c.yaml',
         config: createConfig(),
         response: expect.objectContaining({
-          url: 'https://gitlab.example.com/api/v4/projects/12345/repository/files/c.yaml/raw?ref=master',
+          url: 'https://gitlab.example.com/api/v4/projects/a%2Fb/repository/files/c.yaml/raw?ref=master',
         }),
       },
     ])('should handle happy path %#', async ({ url, config, response }) => {
@@ -177,12 +187,9 @@ describe('GitlabUrlReader', () => {
 
     it('should throw NotModified on HTTP 304 from etag', async () => {
       worker.use(
-        rest.get('*/api/v4/projects/:name', (_, res, ctx) =>
-          res(ctx.status(200), ctx.json({ id: 12345 })),
-        ),
-        rest.get('*', (req, res, ctx) => {
-          expect(req.headers.get('If-None-Match')).toBe('999');
-          return res(ctx.status(304));
+        http.get('*', ({ request }) => {
+          expect(request.headers.get('If-None-Match')).toBe('999');
+          return new HttpResponse(null, { status: 304 });
         }),
       );
 
@@ -198,14 +205,11 @@ describe('GitlabUrlReader', () => {
 
     it('should throw NotModified on HTTP 304 from lastModifiedAt', async () => {
       worker.use(
-        rest.get('*/api/v4/projects/:name', (_, res, ctx) =>
-          res(ctx.status(200), ctx.json({ id: 12345 })),
-        ),
-        rest.get('*', (req, res, ctx) => {
-          expect(req.headers.get('If-Modified-Since')).toBe(
+        http.get('*', ({ request }) => {
+          expect(request.headers.get('If-Modified-Since')).toBe(
             new Date('2019 12 31 23:59:59 GMT').toUTCString(),
           );
-          return res(ctx.status(304));
+          return new HttpResponse(null, { status: 304 });
         }),
       );
 
@@ -221,19 +225,14 @@ describe('GitlabUrlReader', () => {
 
     it('should return etag and last-modified in response', async () => {
       worker.use(
-        rest.get('*/api/v4/projects/:name', (_, res, ctx) =>
-          res(ctx.status(200), ctx.json({ id: 12345 })),
-        ),
-        rest.get('*', (_req, res, ctx) => {
-          return res(
-            ctx.status(200),
-            ctx.set('ETag', '999'),
-            ctx.set(
-              'Last-Modified',
-              new Date('2020 01 01 00:0:00 GMT').toUTCString(),
-            ),
-            ctx.body('foo'),
-          );
+        http.get('*', () => {
+          return new HttpResponse('foo', {
+            status: 200,
+            headers: {
+              ETag: '999',
+              'Last-Modified': new Date('2020 01 01 00:0:00 GMT').toUTCString(),
+            },
+          });
         }),
       );
 
@@ -248,17 +247,8 @@ describe('GitlabUrlReader', () => {
 
     it('should return the file when using a user token', async () => {
       worker.use(
-        rest.get('*/api/v4/projects/user%2Fproject', (req, res, ctx) => {
-          if (req.headers.get('authorization') !== 'Bearer gl-user-token') {
-            return res(
-              ctx.status(401),
-              ctx.json({ message: '401 Unauthorized' }),
-            );
-          }
-          return res(ctx.status(200), ctx.json({ id: 12345 }));
-        }),
-        rest.get('*', (_req, res, ctx) => {
-          return res(ctx.status(200), ctx.body('foo'));
+        http.get('*', () => {
+          return new HttpResponse('foo');
         }),
       );
       const result = await reader.readUrl(
@@ -300,96 +290,92 @@ describe('GitlabUrlReader', () => {
       const projectNames = ['backstage%2Fmock', 'user%2Fproject'];
       projectNames.forEach(projectName => {
         worker.use(
-          rest.get(
+          http.get(
             `https://gitlab.com/api/v4/projects/${projectName}/repository/archive`,
-            (_, res, ctx) =>
-              res(
-                ctx.status(200),
-                ctx.set('Content-Type', 'application/zip'),
-                ctx.set(
-                  'content-disposition',
-                  'attachment; filename="mock-main-sha123abc.zip"',
-                ),
-                ctx.body(new Uint8Array(archiveBuffer)),
-              ),
+            () =>
+              new HttpResponse(new Uint8Array(archiveBuffer), {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/zip',
+                  'content-disposition':
+                    'attachment; filename="mock-main-sha123abc.zip"',
+                },
+              }),
           ),
-          rest.get(
-            `https://gitlab.com/api/v4/projects/${projectName}`,
-            (_, res, ctx) =>
-              res(
-                ctx.status(200),
-                ctx.set('Content-Type', 'application/json'),
-                ctx.json(projectGitlabApiResponse),
-              ),
+          http.get(`https://gitlab.com/api/v4/projects/${projectName}`, () =>
+            HttpResponse.json(projectGitlabApiResponse, {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
           ),
-          rest.get(
+          http.get(
             `https://gitlab.com/api/v4/projects/${projectName}/repository/commits`,
-            (req, res, ctx) => {
-              const refName = req.url.searchParams.get('ref_name');
+            ({ request }) => {
+              const refName = new URL(request.url).searchParams.get('ref_name');
               if (refName === 'main') {
-                const filepath = req.url.searchParams.get('path');
+                const filepath = new URL(request.url).searchParams.get('path');
                 if (filepath === 'testFilepath') {
-                  return res(
-                    ctx.status(200),
-                    ctx.set('Content-Type', 'application/json'),
-                    ctx.json(specificPathCommitsGitlabApiResponse),
+                  return HttpResponse.json(
+                    specificPathCommitsGitlabApiResponse,
+                    {
+                      status: 200,
+                      headers: { 'Content-Type': 'application/json' },
+                    },
                   );
                 }
-                return res(
-                  ctx.status(200),
-                  ctx.set('Content-Type', 'application/json'),
-                  ctx.json(commitsGitlabApiResponse),
-                );
+                return HttpResponse.json(commitsGitlabApiResponse, {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                });
               }
               if (refName === 'branchDoesNotExist') {
-                return res(ctx.status(404));
+                return new HttpResponse(null, { status: 404 });
               }
-              return res();
+              return new HttpResponse(null);
             },
           ),
-          rest.get(
+          http.get(
             `https://gitlab.mycompany.com/api/v4/projects/${projectName}`,
-            (_, res, ctx) =>
-              res(
-                ctx.status(200),
-                ctx.set('Content-Type', 'application/json'),
-                ctx.json(projectGitlabApiResponse),
-              ),
+            () =>
+              HttpResponse.json(projectGitlabApiResponse, {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
           ),
-          rest.get(
+          http.get(
             `https://gitlab.mycompany.com/api/v4/projects/${projectName}/repository/commits`,
-            (req, res, ctx) => {
-              const refName = req.url.searchParams.get('ref_name');
+            ({ request }) => {
+              const refName = new URL(request.url).searchParams.get('ref_name');
               if (refName === 'main') {
-                const filepath = req.url.searchParams.get('path');
+                const filepath = new URL(request.url).searchParams.get('path');
                 if (filepath === 'testFilepath') {
-                  return res(
-                    ctx.status(200),
-                    ctx.set('Content-Type', 'application/json'),
-                    ctx.json(specificPathCommitsGitlabApiResponse),
+                  return HttpResponse.json(
+                    specificPathCommitsGitlabApiResponse,
+                    {
+                      status: 200,
+                      headers: { 'Content-Type': 'application/json' },
+                    },
                   );
                 }
-                return res(
-                  ctx.status(200),
-                  ctx.set('Content-Type', 'application/json'),
-                  ctx.json(commitsGitlabApiResponse),
-                );
+                return HttpResponse.json(commitsGitlabApiResponse, {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                });
               }
-              return res();
+              return new HttpResponse(null);
             },
           ),
-          rest.get(
+          http.get(
             `https://gitlab.mycompany.com/api/v4/projects/${projectName}/repository/archive`,
-            (_, res, ctx) =>
-              res(
-                ctx.status(200),
-                ctx.set('Content-Type', 'application/zip'),
-                ctx.set(
-                  'content-disposition',
-                  'attachment; filename="mock-main-sha123abc.zip"',
-                ),
-                ctx.body(new Uint8Array(archiveBuffer)),
-              ),
+            () =>
+              new HttpResponse(new Uint8Array(archiveBuffer), {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/zip',
+                  'content-disposition':
+                    'attachment; filename="mock-main-sha123abc.zip"',
+                },
+              }),
           ),
         );
       });
@@ -427,18 +413,17 @@ describe('GitlabUrlReader', () => {
 
     it('returns the wanted files from hosted gitlab', async () => {
       worker.use(
-        rest.get(
+        http.get(
           'https://gitlab.mycompany.com/backstage/mock/-/archive/main.tar.gz',
-          (_, res, ctx) =>
-            res(
-              ctx.status(200),
-              ctx.set('Content-Type', 'application/zip'),
-              ctx.set(
-                'content-disposition',
-                'attachment; filename="mock-main-sha123abc.zip"',
-              ),
-              ctx.body(new Uint8Array(archiveBuffer)),
-            ),
+          () =>
+            new HttpResponse(new Uint8Array(archiveBuffer), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/zip',
+                'content-disposition':
+                  'attachment; filename="mock-main-sha123abc.zip"',
+              },
+            }),
         ),
       );
 
@@ -566,18 +551,6 @@ describe('GitlabUrlReader', () => {
     });
 
     it('should return the file when using a user token', async () => {
-      worker.use(
-        rest.get('*/api/v4/projects/user%2Fproject', (req, res, ctx) => {
-          if (req.headers.get('authorization') !== 'Bearer gl-user-token') {
-            return res(
-              ctx.status(401),
-              ctx.json({ message: '401 Unauthorized' }),
-            );
-          }
-          return res(ctx.status(200), ctx.json({ id: 12345 }));
-        }),
-      );
-
       const response = await gitlabProcessor.readTree(
         'https://gitlab.com/user/project/tree/main',
         { token: 'gl-user-token' },
@@ -615,58 +588,62 @@ describe('GitlabUrlReader', () => {
 
     beforeEach(() => {
       worker.use(
-        rest.get(
+        http.get(
           'https://gitlab.com/api/v4/projects/backstage%2Fmock/repository/archive',
-          (req, res, ctx) => {
-            const filepath = req.url.searchParams.get('path');
+          ({ request }) => {
+            const filepath = new URL(request.url).searchParams.get('path');
             let filename = 'mock-main-sha123abc.zip';
             let body = archiveBuffer;
             if (filepath === 'docs') {
               filename = 'gitlab-subpath-archive.tar.gz';
               body = archiveSubPathBuffer;
             }
-            return res(
-              ctx.status(200),
-              ctx.set('Content-Type', 'application/zip'),
-              ctx.set(
-                'content-disposition',
-                `attachment; filename="${filename}"`,
-              ),
-              ctx.body(new Uint8Array(body)),
-            );
+            return new HttpResponse(new Uint8Array(body), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/zip',
+                'content-disposition': `attachment; filename="${filename}"`,
+              },
+            });
           },
         ),
-        rest.get(
-          'https://gitlab.com/api/v4/projects/backstage%2Fmock',
-          (_, res, ctx) =>
-            res(
-              ctx.status(200),
-              ctx.set('Content-Type', 'application/json'),
-              ctx.json(projectGitlabApiResponse),
-            ),
+        http.get('https://gitlab.com/api/v4/projects/backstage%2Fmock', () =>
+          HttpResponse.json(projectGitlabApiResponse, {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
         ),
-        rest.get(
+        http.get(
           'https://gitlab.com/api/v4/projects/backstage%2Fmock/repository/commits',
-          (req, res, ctx) => {
-            const refName = req.url.searchParams.get('ref_name');
+          ({ request }) => {
+            const refName = new URL(request.url).searchParams.get('ref_name');
             if (refName === 'main') {
-              const filepath = req.url.searchParams.get('path');
+              const filepath = new URL(request.url).searchParams.get('path');
               if (filepath === 'docs') {
-                return res(
-                  ctx.status(200),
-                  ctx.set('Content-Type', 'application/json'),
-                  ctx.json(commitsOfSubPathGitlabApiResponse),
-                );
+                return HttpResponse.json(commitsOfSubPathGitlabApiResponse, {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json' },
+                });
               }
-              return res(
-                ctx.status(200),
-                ctx.set('Content-Type', 'application/json'),
-                ctx.json(commitsGitlabApiResponse),
-              );
+              return HttpResponse.json(commitsGitlabApiResponse, {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              });
             }
-            return res();
+            return new HttpResponse(null);
           },
         ),
+      );
+    });
+
+    it('works when there are multiple globs', async () => {
+      const result = await gitlabProcessor.search(
+        'https://gitlab.com/backstage/mock/tree/main/**/docs/**/index.*',
+      );
+      expect(result.etag).toBe('sha123abc');
+      expect(result.files.length).toBe(1);
+      expect(result.files[0].url).toBe(
+        'https://gitlab.com/backstage/mock/tree/main/docs/index.md',
       );
     });
 
@@ -727,30 +704,13 @@ describe('GitlabUrlReader', () => {
   });
 
   describe('getGitlabFetchUrl', () => {
-    beforeEach(() => {
-      worker.use(
-        rest.get(
-          '*/api/v4/projects/group%2Fsubgroup%2Fproject',
-          (_, res, ctx) => res(ctx.status(200), ctx.json({ id: 12345 })),
-        ),
-        rest.get('*/api/v4/projects/user%2Fproject', (req, res, ctx) => {
-          if (req.headers.get('authorization') !== 'Bearer gl-user-token') {
-            return res(
-              ctx.status(401),
-              ctx.json({ message: '401 Unauthorized' }),
-            );
-          }
-          return res(ctx.status(200), ctx.json({ id: 12345 }));
-        }),
-      );
-    });
     it('should fall back to getGitLabFileFetchUrl for blob urls', async () => {
       await expect(
         (gitlabProcessor as any).getGitlabFetchUrl(
           'https://gitlab.com/group/subgroup/project/-/blob/branch/my/path/to/file.yaml',
         ),
       ).resolves.toEqual(
-        'https://gitlab.com/api/v4/projects/12345/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
+        'https://gitlab.com/api/v4/projects/group%2Fsubgroup%2Fproject/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
       );
     });
     it('should work for job artifact urls', async () => {
@@ -759,7 +719,7 @@ describe('GitlabUrlReader', () => {
           'https://gitlab.com/group/subgroup/project/-/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
         ),
       ).resolves.toEqual(
-        'https://gitlab.com/api/v4/projects/12345/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
+        'https://gitlab.com/api/v4/projects/group%2Fsubgroup%2Fproject/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
       );
     });
     it('should fail on unfamiliar or non-Gitlab urls', async () => {
@@ -768,7 +728,7 @@ describe('GitlabUrlReader', () => {
           'https://gitlab.com/some/random/endpoint',
         ),
       ).rejects.toThrow(
-        'Failed converting /some/random/endpoint to a project id. Url path must include /blob/.',
+        'Failed extracting project path from /some/random/endpoint. Url path must include /blob/.',
       );
     });
     it('should resolve the project path using a user token', async () => {
@@ -778,39 +738,18 @@ describe('GitlabUrlReader', () => {
           'gl-user-token',
         ),
       ).resolves.toEqual(
-        'https://gitlab.com/api/v4/projects/12345/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
+        'https://gitlab.com/api/v4/projects/user%2Fproject/repository/files/my%2Fpath%2Fto%2Ffile.yaml/raw?ref=branch',
       );
     });
   });
 
   describe('getGitlabArtifactFetchUrl', () => {
-    beforeEach(() => {
-      worker.use(
-        rest.get(
-          '*/api/v4/projects/group%2Fsubgroup%2Fproject',
-          (_, res, ctx) => res(ctx.status(200), ctx.json({ id: 12345 })),
-        ),
-        rest.get(
-          '*/api/v4/projects/groupA%2Fsubgroup%2Fproject',
-          (_, res, ctx) => res(ctx.status(404)),
-        ),
-        rest.get('*/api/v4/projects/user%2Fproject', (req, res, ctx) => {
-          if (req.headers.get('authorization') !== 'Bearer gl-user-token') {
-            return res(
-              ctx.status(401),
-              ctx.json({ message: '401 Unauthorized' }),
-            );
-          }
-          return res(ctx.status(200), ctx.json({ id: 12345 }));
-        }),
-      );
-    });
-    it('should reject urls that are not for the job artifacts API', async () => {
-      await expect(
+    it('should reject urls that are not for the job artifacts API', () => {
+      expect(() =>
         (gitlabProcessor as any).getGitlabArtifactFetchUrl(
           new URL('https://gitlab.com/some/url'),
         ),
-      ).rejects.toThrow('Unable to process url as an GitLab artifact');
+      ).toThrow('Unable to process url as an GitLab artifact');
     });
     it('should work for job artifact urls', async () => {
       await expect(
@@ -821,18 +760,22 @@ describe('GitlabUrlReader', () => {
         ),
       ).resolves.toEqual(
         new URL(
-          'https://gitlab.com/api/v4/projects/12345/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
+          'https://gitlab.com/api/v4/projects/group%2Fsubgroup%2Fproject/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
         ),
       );
     });
-    it('errors in mapping the project ID should be captured', async () => {
+    it('should work for job artifact urls with any project path', async () => {
       await expect(
         (gitlabProcessor as any).getGitlabArtifactFetchUrl(
           new URL(
             'https://gitlab.com/groupA/subgroup/project/-/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
           ),
         ),
-      ).rejects.toThrow(/^Unable to translate GitLab artifact URL:/);
+      ).resolves.toEqual(
+        new URL(
+          'https://gitlab.com/api/v4/projects/groupA%2Fsubgroup%2Fproject/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
+        ),
+      );
     });
     it('should resolve the project path using a user token', async () => {
       await expect(
@@ -844,51 +787,120 @@ describe('GitlabUrlReader', () => {
         ),
       ).resolves.toEqual(
         new URL(
-          'https://gitlab.com/api/v4/projects/12345/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
+          'https://gitlab.com/api/v4/projects/user%2Fproject/jobs/artifacts/branch/raw/my/path/to/file.yaml?job=myJob',
         ),
       );
     });
   });
 
-  describe('resolveProjectToId', () => {
-    beforeEach(() => {
+  describe('with a configured relative path', () => {
+    const archiveBuffer = fs.readFileSync(
+      path.resolve(__dirname, '__fixtures__/gitlab-archive.tar.gz'),
+    );
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('reads blob URLs with the configured segment in the project path', async () => {
       worker.use(
-        rest.get('*/api/v4/projects/group%2Fproject', (req, res, ctx) => {
-          if (req.headers.get('authorization') !== 'Bearer gl-dummy-token') {
-            return res(
-              ctx.status(401),
-              ctx.json({ message: '401 Unauthorized' }),
+        http.get(
+          'https://gitlab.mycompany.com/gitlab/api/v4/projects/group%2Fgitlab-project/repository/files/file.yaml/raw',
+          ({ request }) => {
+            expect(request.headers.get('authorization')).toBe(
+              'Bearer gl-dummy-token',
             );
-          }
-          return res(ctx.status(200), ctx.json({ id: 12345 }));
-        }),
-        rest.get('*/api/v4/projects/user%2Fproject', (req, res, ctx) => {
-          if (req.headers.get('authorization') !== 'Bearer gl-user-token') {
-            return res(
-              ctx.status(401),
-              ctx.json({ message: '401 Unauthorized' }),
-            );
-          }
-          return res(ctx.status(200), ctx.json({ id: 12345 }));
-        }),
+            return new HttpResponse('content');
+          },
+        ),
       );
+
+      const response = await relativePathGitlabProcessor.readUrl(
+        'https://gitlab.mycompany.com/gitlab/group/gitlab-project/-/blob/main/file.yaml',
+      );
+
+      await expect(response.buffer()).resolves.toEqual(Buffer.from('content'));
     });
 
-    it('should resolve the project path to a valid project id', async () => {
-      await expect(
-        (gitlabProcessor as any).resolveProjectToId(
-          new URL('https://gitlab.com/group/project'),
+    it('reads tree URLs with the configured segment in the project path', async () => {
+      const projectPath = 'group%2Fgitlab-project';
+      worker.use(
+        http.get(
+          `https://gitlab.mycompany.com/gitlab/api/v4/projects/${projectPath}`,
+          () => HttpResponse.json({ default_branch: 'main' }),
         ),
-      ).resolves.toEqual(12345);
+        http.get(
+          `https://gitlab.mycompany.com/gitlab/api/v4/projects/${projectPath}/repository/commits`,
+          () => HttpResponse.json([{ id: 'sha123abc' }]),
+        ),
+        http.get(
+          `https://gitlab.mycompany.com/gitlab/api/v4/projects/${projectPath}/repository/archive`,
+          () =>
+            new HttpResponse(new Uint8Array(archiveBuffer), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/zip',
+                'content-disposition':
+                  'attachment; filename="mock-main-sha123abc.zip"',
+              },
+            }),
+        ),
+      );
+
+      const response = await relativePathGitlabProcessor.readTree(
+        'https://gitlab.mycompany.com/gitlab/group/gitlab-project/tree/main',
+      );
+
+      await expect(response.files()).resolves.toHaveLength(2);
     });
 
-    it('should resolve the project path to a valid project id using a user token', async () => {
-      await expect(
-        (gitlabProcessor as any).resolveProjectToId(
-          new URL('https://gitlab.com/user/project'),
-          'gl-user-token',
+    it('reads artifact URLs with the configured segment in the project path', async () => {
+      worker.use(
+        http.get(
+          'https://gitlab.mycompany.com/gitlab/api/v4/projects/group%2Fgitlab-project/jobs/artifacts/main/raw/file.yaml',
+          ({ request }) => {
+            expect(request.headers.get('authorization')).toBe(
+              'Bearer gl-dummy-token',
+            );
+            return new HttpResponse('artifact');
+          },
         ),
-      ).resolves.toEqual(12345);
+      );
+
+      const response = await relativePathGitlabProcessor.readUrl(
+        'https://gitlab.mycompany.com/gitlab/group/gitlab-project/-/jobs/artifacts/main/raw/file.yaml?job=build',
+      );
+
+      await expect(response.buffer()).resolves.toEqual(Buffer.from('artifact'));
+    });
+
+    it.each([
+      [
+        'blob URL with the configured segment in the middle',
+        () =>
+          relativePathGitlabProcessor.readUrl(
+            'https://gitlab.mycompany.com/group/gitlab/project/-/blob/main/file.yaml',
+          ),
+      ],
+      [
+        'tree URL with the configured segment in the middle',
+        () =>
+          relativePathGitlabProcessor.readTree(
+            'https://gitlab.mycompany.com/group/gitlab/project/tree/main',
+          ),
+      ],
+      [
+        'artifact URL with a lookalike prefix',
+        () =>
+          relativePathGitlabProcessor.readUrl(
+            'https://gitlab.mycompany.com/gitlabsecret/group/project/-/jobs/artifacts/main/raw/file.yaml?job=build',
+          ),
+      ],
+    ])('rejects %s before fetching', async (_, read) => {
+      const fetchSpy = jest.spyOn(relativePathGitlabIntegration, 'fetch');
+
+      await expect(read()).rejects.toThrow(
+        'Url path must start with /gitlab/.',
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
 });

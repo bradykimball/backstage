@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 import chalk from 'chalk';
 import fs from 'fs-extra';
 import handlebars from 'handlebars';
@@ -24,11 +23,11 @@ import {
   dirname,
   resolve as resolvePath,
   relative as relativePath,
-} from 'path';
-import { exec as execCb } from 'child_process';
+} from 'node:path';
+import { exec as execCb } from 'node:child_process';
 import { packageVersions } from './versions';
-import { promisify } from 'util';
-import os from 'os';
+import { promisify } from 'node:util';
+import os from 'node:os';
 
 const TASK_NAME_MAX_LENGTH = 14;
 const TEN_MINUTES_MS = 1000 * 60 * 10;
@@ -335,5 +334,22 @@ export async function fetchYarnLockSeedTask(dir: string) {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Tries to get the version from a given command if possible
+ *
+ * @param command - command to run
+ * @returns object - version with the version found and N/A if not found, error contains any error and undefined otherwise
+ */
+export async function tryCommandForVersion(command: string) {
+  try {
+    const result = await exec(command);
+
+    const version = (result.stdout || result.stderr).trim();
+    return { version: version || 'N/A', error: undefined };
+  } catch (error) {
+    return { version: 'N/A', error: String(error) };
   }
 }

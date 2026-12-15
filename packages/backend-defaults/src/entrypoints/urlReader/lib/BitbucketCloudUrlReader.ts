@@ -23,11 +23,7 @@ import {
   UrlReaderServiceSearchOptions,
   UrlReaderServiceSearchResponse,
 } from '@backstage/backend-plugin-api';
-import {
-  assertError,
-  NotFoundError,
-  NotModifiedError,
-} from '@backstage/errors';
+import { toError, NotFoundError, NotModifiedError } from '@backstage/errors';
 import {
   BitbucketCloudIntegration,
   getBitbucketCloudDefaultBranch,
@@ -36,7 +32,10 @@ import {
   getBitbucketCloudRequestOptions,
   ScmIntegrations,
 } from '@backstage/integration';
-import parseGitUrl from 'git-url-parse';
+// Share the SCM URL guard with the integration package without making it
+// part of that package's public API.
+// eslint-disable-next-line @backstage/no-relative-monorepo-imports
+import { parseGitUrlSafe } from '../../../../../integration/src/parseGitUrlSafe';
 import { trimEnd } from 'lodash';
 import { Minimatch } from 'minimatch';
 import { ReaderFactory, ReadTreeResponseFactory } from './types';
@@ -68,11 +67,19 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
   ) {
     this.integration = integration;
     this.deps = deps;
-    const { host, username, appPassword } = integration.config;
+    const { host, username, appPassword, token, clientId, clientSecret } =
+      integration.config;
 
-    if (username && !appPassword) {
+    // Validate: OAuth requires both clientId and clientSecret
+    if ((clientId && !clientSecret) || (clientSecret && !clientId)) {
       throw new Error(
-        `Bitbucket Cloud integration for '${host}' has configured a username but is missing a required appPassword.`,
+        `Bitbucket Cloud integration has incomplete OAuth configuration. Both clientId and clientSecret are required.`,
+      );
+    }
+
+    if (username && !token && !appPassword) {
+      throw new Error(
+        `Bitbucket Cloud integration for '${host}' has configured a username but is missing a required token or appPassword.`,
       );
     }
   }
@@ -91,7 +98,7 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
       url,
       this.integration.config,
     );
-    const requestOptions = getBitbucketCloudRequestOptions(
+    const requestOptions = await getBitbucketCloudRequestOptions(
       this.integration.config,
     );
 
@@ -136,7 +143,7 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
     url: string,
     options?: UrlReaderServiceReadTreeOptions,
   ): Promise<UrlReaderServiceReadTreeResponse> {
-    const { filepath } = parseGitUrl(url);
+    const { filepath } = parseGitUrlSafe(url);
 
     const lastCommitShortHash = await this.getLastCommitShortHash(url);
     if (options?.etag && options.etag === lastCommitShortHash) {
@@ -149,7 +156,7 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
     );
     const archiveResponse = await fetch(
       downloadUrl,
-      getBitbucketCloudRequestOptions(this.integration.config),
+      await getBitbucketCloudRequestOptions(this.integration.config),
     );
     if (!archiveResponse.ok) {
       const message = `Failed to read tree from ${url}, ${archiveResponse.status} ${archiveResponse.statusText}`;
@@ -171,8 +178,8 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
     url: string,
     options?: UrlReaderServiceSearchOptions,
   ): Promise<UrlReaderServiceSearchResponse> {
-    const { filepath } = parseGitUrl(url);
-
+    const { filepath, filepathtype, name, owner, protocol, ref, resource } =
+      parseGitUrlSafe(url);
     // If it's a direct URL we use readUrl instead
     if (!filepath?.match(/[*?]/)) {
       try {
@@ -188,8 +195,8 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
           ],
           etag: data.etag ?? '',
         };
-      } catch (error) {
-        assertError(error);
+      } catch (e) {
+        const error = toError(e);
         if (error.name === 'NotFoundError') {
           return {
             files: [],
@@ -206,7 +213,14 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
     // a future improvement, we could be smart and try to deduce that non-glob
     // prefixes (like for filepaths such as some-prefix/**/a.yaml) can be used
     // to get just that part of the repo.
-    const treeUrl = trimEnd(url.replace(filepath, ''), '/');
+    //
+    // The tree URL is built from the parsed URL components rather than by
+    // removing the filepath from the raw URL string, so that it is always on
+    // the same origin as the input URL.
+    const treeUrl = trimEnd(
+      `${protocol}://${resource}/${owner}/${name}/${filepathtype}/${ref}`,
+      '/',
+    );
 
     const tree = await this.readTree(treeUrl, {
       etag: options?.etag,
@@ -228,13 +242,15 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
   }
 
   toString() {
-    const { host, username, appPassword } = this.integration.config;
-    const authed = Boolean(username && appPassword);
+    // TODO: appPassword can be removed once fully
+    // deprecated by BitBucket on 9th June 2026.
+    const { host, username, appPassword, token } = this.integration.config;
+    const authed = Boolean(username && (token ?? appPassword));
     return `bitbucketCloud{host=${host},authed=${authed}}`;
   }
 
   private async getLastCommitShortHash(url: string): Promise<string> {
-    const { name: repoName, owner: project, ref } = parseGitUrl(url);
+    const { name: repoName, owner: project, ref } = parseGitUrlSafe(url);
 
     let branch = ref;
     if (!branch) {
@@ -248,7 +264,7 @@ export class BitbucketCloudUrlReader implements UrlReaderService {
 
     const commitsResponse = await fetch(
       commitsApiUrl,
-      getBitbucketCloudRequestOptions(this.integration.config),
+      await getBitbucketCloudRequestOptions(this.integration.config),
     );
     if (!commitsResponse.ok) {
       const message = `Failed to retrieve commits from ${commitsApiUrl}, ${commitsResponse.status} ${commitsResponse.statusText}`;

@@ -17,6 +17,7 @@
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 import { InputError } from '@backstage/errors';
 import { Config } from '@backstage/config';
+import { requestSentryApi, resolveSentryApiBaseUrl } from './sentryApi';
 
 /**
  * Creates the `sentry:fetch:dsn` Scaffolder action.
@@ -51,6 +52,13 @@ export function createSentryFetchDSNAction(options: { config: Config }) {
                 'authenticate via bearer auth token. Requires one of the following scopes: project:admin, project:read, project:write',
             })
             .optional(),
+        apiBaseUrl: z =>
+          z
+            .string({
+              description:
+                'Optional compatibility value that must match the configured Sentry API base URL, or the default Sentry API URL if none is configured',
+            })
+            .optional(),
       },
       output: {
         dsn: z =>
@@ -62,7 +70,8 @@ export function createSentryFetchDSNAction(options: { config: Config }) {
       },
     },
     async handler(ctx) {
-      const { organizationSlug, projectSlug, authToken } = ctx.input;
+      const { organizationSlug, projectSlug, authToken, apiBaseUrl } =
+        ctx.input;
 
       const token = authToken
         ? authToken
@@ -72,30 +81,22 @@ export function createSentryFetchDSNAction(options: { config: Config }) {
         throw new InputError(`No valid sentry token given`);
       }
 
-      const response = await fetch(
-        `https://sentry.io/api/0/projects/${organizationSlug}/${projectSlug}/keys/`,
-        {
+      const baseUrl = resolveSentryApiBaseUrl({
+        config,
+        inputApiBaseUrl: apiBaseUrl,
+      });
+
+      const { body: keys } = await requestSentryApi<unknown>({
+        url: `${baseUrl}/projects/${organizationSlug}/${projectSlug}/keys/`,
+        init: {
           method: 'GET',
           headers: {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
         },
-      );
-
-      if (!response.headers.get('content-type')?.includes('application/json')) {
-        throw new InputError(
-          `Unexpected Sentry Response Type: ${await response.text()}`,
-        );
-      }
-
-      const keys = await response.json();
-
-      if (response.status !== 200) {
-        throw new InputError(
-          `Sentry Response was: ${keys.detail || 'Unknown error'}`,
-        );
-      }
+        expectedStatus: 200,
+      });
 
       if (!Array.isArray(keys) || keys.length === 0) {
         throw new InputError('No keys found for the specified project');

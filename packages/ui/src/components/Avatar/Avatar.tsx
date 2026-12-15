@@ -14,48 +14,69 @@
  * limitations under the License.
  */
 
-import { forwardRef, ElementRef } from 'react';
-import { Avatar as AvatarPrimitive } from '@base-ui-components/react/avatar';
-import clsx from 'clsx';
+import { forwardRef, useState, useEffect } from 'react';
 import { AvatarProps } from './types';
-import { useStyles } from '../../hooks/useStyles';
-import styles from './Avatar.module.css';
+import { useDefinition } from '../../hooks/useDefinition';
+import { AvatarDefinition } from './definition';
 
-/** @public */
-export const Avatar = forwardRef<
-  ElementRef<typeof AvatarPrimitive.Root>,
-  AvatarProps
->((props, ref) => {
-  const { classNames, dataAttributes, cleanedProps } = useStyles('Avatar', {
-    size: 'medium',
-    ...props,
-  });
+/**
+ * Displays a user's profile image with an automatic fallback to their initials when the image fails to load.
+ *
+ * @public
+ */
+export const Avatar = forwardRef<HTMLDivElement, AvatarProps>((props, ref) => {
+  const { ownProps, restProps, dataAttributes } = useDefinition(
+    AvatarDefinition,
+    props,
+  );
 
-  const { className, src, name, ...rest } = cleanedProps;
+  const { classes, size, src, name, purpose } = ownProps;
+
+  const [imageStatus, setImageStatus] = useState<
+    'loading' | 'loaded' | 'error'
+  >('loading');
+
+  useEffect(() => {
+    setImageStatus('loading');
+    const img = new Image();
+    img.onload = () => setImageStatus('loaded');
+    img.onerror = () => setImageStatus('error');
+    img.src = src;
+
+    return () => {
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [src]);
+
+  const initialsCount = ['x-small', 'small'].includes(size) ? 1 : 2;
+
+  const initials = name
+    .split(' ')
+    .map(word => word[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, initialsCount);
 
   return (
-    <AvatarPrimitive.Root
+    <div
       ref={ref}
-      className={clsx(classNames.root, styles[classNames.root], className)}
+      role="img"
+      aria-label={purpose === 'informative' ? name : undefined}
+      aria-hidden={purpose === 'decoration' ? true : undefined}
+      className={classes.root}
       {...dataAttributes}
-      {...rest}
+      {...restProps}
     >
-      <AvatarPrimitive.Image
-        className={clsx(classNames.image, styles[classNames.image])}
-        src={src}
-      />
-      <AvatarPrimitive.Fallback
-        className={clsx(classNames.fallback, styles[classNames.fallback])}
-      >
-        {(name || '')
-          .split(' ')
-          .map(word => word[0])
-          .join('')
-          .toLocaleUpperCase('en-US')
-          .slice(0, 2)}
-      </AvatarPrimitive.Fallback>
-    </AvatarPrimitive.Root>
+      {imageStatus === 'loaded' ? (
+        <img src={src} alt="" className={classes.image} />
+      ) : (
+        <div aria-hidden="true" className={classes.fallback}>
+          {initials}
+        </div>
+      )}
+    </div>
   );
 });
 
-Avatar.displayName = AvatarPrimitive.Root.displayName;
+Avatar.displayName = 'Avatar';

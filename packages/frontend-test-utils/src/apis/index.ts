@@ -14,18 +14,16 @@
  * limitations under the License.
  */
 
+export { mockApis } from './mockApis';
+export { createApiMock, type ApiMock } from './createApiMock';
 export {
-  MockConfigApi,
-  type ErrorWithContext,
-  MockErrorApi,
-  type MockErrorApiOptions,
-  MockFetchApi,
-  type MockFetchApiOptions,
-  MockPermissionApi,
-  MockStorageApi,
-  type MockStorageBucket,
-  mockApis,
-  type ApiMock,
-} from '@backstage/test-utils';
-
-export { MockAnalyticsApi } from './AnalyticsApi/MockAnalyticsApi';
+  type MockApiFactorySymbol,
+  type MockWithApiFactory,
+  attachMockApiFactory,
+} from './MockWithApiFactory';
+export {
+  TestApiProvider,
+  type TestApiProviderProps,
+  type TestApiPair,
+  type TestApiPairs,
+} from './TestApiProvider';

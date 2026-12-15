@@ -45,10 +45,16 @@ export interface Config {
 
     /**
      * Whether to omit the entity ownership references (`ent`) claim from the
-     * identity token. If this is enabled the `ent` claim will only be available
-     * via the user info endpoint and the `UserInfoService`.
+     * identity token.
      *
-     * Defaults to `false`.
+     * If this is disabled an `ent` claim will be included in the token
+     * containing all of the user's ownership refs as returned by the sign in
+     * resolver. This can in extreme cases lead to tokens that risk hitting HTTP
+     * header size limits. Setting it to `false` is therefore discouraged, and
+     * is only provided for backward compatibility reasons.
+     *
+     * Defaults to `true`, which means that the `ent` claim instead is available
+     * via the user info endpoint and the `UserInfoService`.
      */
     omitIdentityTokenOwnershipClaim?: boolean;
 
@@ -99,8 +105,157 @@ export interface Config {
     backstageTokenExpiration?: HumanDuration | string;
 
     /**
+     * Configuration for refresh tokens (offline access)
+     * @visibility backend
+     */
+    experimentalRefreshToken?: {
+      /**
+       * Whether to enable refresh tokens
+       * @default false
+       * @visibility backend
+       */
+      enabled?: boolean;
+      /**
+       * Token lifetime before rotation required
+       * @default '30 days'
+       * @visibility backend
+       */
+      tokenLifetime?: HumanDuration | string;
+      /**
+       * Maximum session lifetime across all rotations
+       * @default '1 year'
+       * @visibility backend
+       */
+      maxRotationLifetime?: HumanDuration | string;
+      /**
+       * Maximum number of refresh tokens per user
+       * @default 20
+       * @visibility backend
+       */
+      maxTokensPerUser?: number;
+      /**
+       * Disables the check that verifies the user's catalog entity still
+       * exists when refreshing a token. This is an escape hatch for
+       * Backstage instances that allow sign-in without a corresponding
+       * catalog user entity. Without the check, refresh tokens for
+       * removed or offboarded users remain valid until they naturally
+       * expire.
+       * @default false
+       * @visibility backend
+       */
+      dangerouslyDisableCatalogPresenceCheck?: boolean;
+    };
+
+    /**
      * Additional app origins to allow for authenticating
      */
     experimentalExtraAllowedOrigins?: string[];
+
+    /**
+     * Pre-registered OAuth clients that can act on behalf of signed-in users
+     * through the auth backend's OIDC provider.
+     *
+     * All clients must use PKCE, including clients with a `clientSecret`.
+     */
+    staticClients?: Array<{
+      /**
+       * The client ID. Must be unique and must not be a URL.
+       */
+      clientId: string;
+      /**
+       * The name shown to users when they approve the client. Defaults to the client ID.
+       */
+      clientName?: string;
+      /**
+       * The client secret. When set, the client must authenticate at the token endpoint.
+       * @visibility secret
+       */
+      clientSecret?: string;
+      /**
+       * The allowed redirect URIs, which must match exactly.
+       */
+      redirectUris: string[];
+    }>;
+
+    /**
+     * Configuration for Client ID Metadata Documents (CIMD)
+     *
+     * @see https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/
+     */
+    clientIdMetadataDocuments?: {
+      /**
+       * Whether to enable Client ID Metadata Documents support
+       * Defaults to false
+       */
+      enabled?: boolean;
+
+      /**
+       * A list of allowed URI patterns for client_id URLs.
+       * Uses glob-style pattern matching where `*` matches any characters.
+       * Defaults to `['https://claude.ai/*', 'https://vscode.dev/*', 'https://chatgpt.com/oauth/codex/*\/client.json', 'https://cursor.com/oauth/mcp-client.json', '{baseUrl}/.well-known/oauth-client/cli.json']`
+       * where `{baseUrl}` is the auth backend's base URL.
+       *
+       * Setting this replaces the Claude, VS Code, ChatGPT Codex, and Cursor
+       * defaults. The built-in CLI client is always allowed, since this backend
+       * serves its metadata document itself.
+       *
+       * @example ['https://example.com/*', 'https://*.trusted-domain.com/*']
+       */
+      allowedClientIdPatterns?: string[];
+
+      /**
+       * A list of allowed URI patterns for redirect URIs.
+       * Uses glob-style pattern matching where `*` matches any characters.
+       * Defaults to loopback addresses (localhost, 127.0.0.1, [::1]).
+       *
+       * @example ['http://localhost:*', 'http://127.0.0.1:*\/callback']
+       */
+      allowedRedirectUriPatterns?: string[];
+    };
+
+    /**
+     * Configuration for Client ID Metadata Documents (CIMD)
+     * @deprecated This is no longer experimental; use `auth.clientIdMetadataDocuments` instead.
+     */
+    experimentalClientIdMetadataDocuments?: {
+      /**
+       * Whether to enable Client ID Metadata Documents support
+       * Defaults to false
+       */
+      enabled?: boolean;
+
+      /**
+       * A list of allowed URI patterns for client_id URLs.
+       *
+       * Patterns are matched per URL component: a `*` in the hostname or
+       * path only matches within that component, and a `:*` port matches
+       * any port. Patterns must include an explicit protocol.
+       *
+       * Defaults to `['https://claude.ai/*', 'https://vscode.dev/*', 'https://chatgpt.com/oauth/codex/*\/client.json', 'https://cursor.com/oauth/mcp-client.json', '{baseUrl}/.well-known/oauth-client/cli.json']`
+       * where `{baseUrl}` is the auth backend's base URL.
+       *
+       * Setting this replaces the Claude, VS Code, ChatGPT Codex, and Cursor
+       * defaults. The built-in CLI client is always allowed, since this backend
+       * serves its metadata document itself.
+       *
+       * @example ['https://example.com/*', 'https://*.trusted-domain.com/*']
+       */
+      allowedClientIdPatterns?: string[];
+
+      /**
+       * A list of allowed URI patterns for redirect URIs.
+       *
+       * Patterns are matched per URL component: a `*` in the hostname or
+       * path only matches within that component, and a `:*` port matches
+       * any port. Patterns must include an explicit protocol and only
+       * match the path they list, e.g. `http://localhost:*\/*` allows any
+       * port and any path on localhost.
+       *
+       * Defaults to loopback addresses (localhost, 127.0.0.1, [::1]).
+       *
+       * @example ['http://localhost:*\/*', 'http://127.0.0.1:*\/callback']
+       */
+      allowedRedirectUriPatterns?: string[];
+    };
   };
 }

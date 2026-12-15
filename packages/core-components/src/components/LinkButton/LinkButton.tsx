@@ -18,7 +18,7 @@ import MaterialButton, {
   ButtonProps as MaterialButtonProps,
 } from '@material-ui/core/Button';
 import { forwardRef } from 'react';
-import { Link, LinkProps } from '../Link';
+import { UnstyledLink, LinkProps } from '../Link/Link';
 
 /**
  * Properties for {@link LinkButton}
@@ -27,6 +27,8 @@ import { Link, LinkProps } from '../Link';
  * @remarks
  *
  * See {@link https://v4.mui.com/api/button/#props | Material UI Button Props} for all properties
+ * @deprecated Use the replacement described in {@link LinkButton} instead.
+ * BUI components use their own props and styling contracts.
  */
 export type LinkButtonProps = MaterialButtonProps &
   Omit<LinkProps, 'variant' | 'color'>;
@@ -35,7 +37,7 @@ export type LinkButtonProps = MaterialButtonProps &
  * This wrapper is here to reset the color of the Link and make typescript happy.
  */
 const LinkWrapper = forwardRef<any, LinkProps>((props, ref) => (
-  <Link ref={ref} {...props} color="initial" />
+  <UnstyledLink ref={ref} {...props} color="initial" />
 ));
 
 /**
@@ -43,6 +45,9 @@ const LinkWrapper = forwardRef<any, LinkProps>((props, ref) => (
  *
  * @public
  * @remarks
+ * @deprecated Use `ButtonLink` from `@backstage/ui` instead. Rename `to` to
+ * `href` and adapt button variants and sizes to the BUI props. Explicitly
+ * configure external-link targets and presentation where needed.
  */
 export const LinkButton = forwardRef<any, LinkButtonProps>((props, ref) => (
   <MaterialButton ref={ref} component={LinkWrapper} {...props} />

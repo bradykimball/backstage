@@ -19,7 +19,7 @@ import { ConflictError, NotFoundError } from '@backstage/errors';
 import { CronTime } from 'cron';
 import { Knex } from 'knex';
 import { DateTime, Duration } from 'luxon';
-import { v4 as uuid } from 'uuid';
+import { randomUUID as uuid } from 'node:crypto';
 import { DB_TASKS_TABLE, DbTasksRow } from '../database/tables';
 import {
   TaskSettingsV2,
@@ -34,6 +34,7 @@ import {
   serializeError,
 } from './util';
 import { SchedulerServiceTaskFunction } from '@backstage/backend-plugin-api';
+import { TaskStatePoller } from './TaskStatePoller';
 
 const DEFAULT_WORK_CHECK_FREQUENCY = Duration.fromObject({ seconds: 5 });
 
@@ -50,6 +51,7 @@ export class TaskWorker {
   private readonly fn: SchedulerServiceTaskFunction;
   private readonly knex: Knex;
   private readonly logger: LoggerService;
+  private readonly poller: TaskStatePoller;
   private readonly workCheckFrequency: Duration;
 
   constructor(
@@ -57,12 +59,14 @@ export class TaskWorker {
     fn: SchedulerServiceTaskFunction,
     knex: Knex,
     logger: LoggerService,
+    poller: TaskStatePoller,
     workCheckFrequency: Duration = DEFAULT_WORK_CHECK_FREQUENCY,
   ) {
     this.taskId = taskId;
     this.fn = fn;
     this.knex = knex;
     this.logger = logger;
+    this.poller = poller;
     this.workCheckFrequency = workCheckFrequency;
   }
 
@@ -78,10 +82,10 @@ export class TaskWorker {
     );
 
     let workCheckFrequency = this.workCheckFrequency;
-    const isDuration = settings?.cadence.startsWith('P');
+    const isDuration = settings.cadence.startsWith('P');
     if (isDuration) {
       const cadence = Duration.fromISO(settings.cadence);
-      if (cadence < workCheckFrequency) {
+      if (cadence.as('milliseconds') > 0 && cadence < workCheckFrequency) {
         workCheckFrequency = cadence;
       }
     }
@@ -93,22 +97,27 @@ export class TaskWorker {
           await this.performInitialWait(settings, options.signal);
 
           while (!options.signal.aborted) {
-            const runResult = await this.runOnce(options.signal);
+            const runResult = await this.runOnce(
+              options.signal,
+              workCheckFrequency,
+            );
             if (runResult.result === 'abort') {
               break;
             }
-            await sleep(workCheckFrequency, options.signal);
           }
 
           this.logger.info(`Task worker finished: ${this.taskId}`);
           attemptNum = 0;
           break;
         } catch (e) {
+          if (options.signal.aborted) {
+            break;
+          }
           attemptNum += 1;
           this.logger.warn(
             `Task worker failed unexpectedly, attempt number ${attemptNum}, ${e}`,
           );
-          await sleep(Duration.fromObject({ seconds: 1 }));
+          await sleep(Duration.fromObject({ seconds: 1 }), options.signal);
         }
       }
     })();
@@ -149,6 +158,36 @@ export class TaskWorker {
       });
     if (updatedRows < 1) {
       throw new ConflictError(`Task ${taskId} is currently running`);
+    }
+  }
+
+  static async cancel(knex: Knex, taskId: string): Promise<void> {
+    const [row] = await knex<DbTasksRow>(DB_TASKS_TABLE)
+      .where('id', '=', taskId)
+      .select('settings_json', 'current_run_ticket');
+    if (!row) {
+      throw new NotFoundError(`Task ${taskId} does not exist`);
+    }
+    if (!row.current_run_ticket) {
+      throw new ConflictError(`Task ${taskId} is not running`);
+    }
+
+    const settings = taskSettingsV2Schema.parse(JSON.parse(row.settings_json));
+    const nextRun = TaskWorker.computeNextRunStartAt(knex, settings);
+
+    const updatedRows = await knex<DbTasksRow>(DB_TASKS_TABLE)
+      .where('id', '=', taskId)
+      .where('current_run_ticket', '=', row.current_run_ticket)
+      .update({
+        next_run_start_at: nextRun,
+        current_run_ticket: knex.raw('null'),
+        current_run_started_at: knex.raw('null'),
+        current_run_expires_at: knex.raw('null'),
+        last_run_ended_at: knex.fn.now(),
+        last_run_error_json: serializeError(new Error('Task was cancelled')),
+      });
+    if (updatedRows < 1) {
+      throw new ConflictError(`Task ${taskId} is not running`);
     }
   }
 
@@ -199,39 +238,58 @@ export class TaskWorker {
 
   /**
    * Makes a single attempt at running the task to completion, if ready.
-   *
-   * @returns The outcome of the attempt
+   * Waits for the shared poller to signal readiness instead of querying
+   * the database directly.
    */
   private async runOnce(
     signal: AbortSignal,
+    workCheckFrequency: Duration,
   ): Promise<
-    | { result: 'not-ready-yet' }
     | { result: 'abort' }
+    | { result: 'claim-lost' }
     | { result: 'failed' }
     | { result: 'completed' }
   > {
-    const findResult = await this.findReadyTask();
-    if (
-      findResult.result === 'not-ready-yet' ||
-      findResult.result === 'abort'
-    ) {
+    const findResult = await this.poller.waitForTask(this.taskId, {
+      signal,
+      pollInterval: workCheckFrequency,
+    });
+    if (findResult.result === 'abort') {
       return findResult;
     }
+    return this.claimAndRun(findResult.settings, signal);
+  }
 
-    const taskSettings = findResult.settings;
+  private async claimAndRun(
+    taskSettings: TaskSettingsV2,
+    signal: AbortSignal,
+  ): Promise<
+    { result: 'claim-lost' } | { result: 'failed' } | { result: 'completed' }
+  > {
     const ticket = uuid();
 
     const claimed = await this.tryClaimTask(ticket, taskSettings);
     if (!claimed) {
-      return { result: 'not-ready-yet' };
+      return { result: 'claim-lost' };
     }
 
     // Abort the task execution either if the worker is stopped, or if the
-    // task timeout is hit
+    // task timeout is hit, or if the task ticket was lost (e.g. due to
+    // cancellation from another host)
     const taskAbortController = delegateAbortController(signal);
     const timeoutHandle = setTimeout(() => {
       taskAbortController.abort();
     }, Duration.fromISO(taskSettings.timeoutAfterDuration).as('milliseconds'));
+    let livenessHandle: ReturnType<typeof setTimeout> | undefined;
+    const scheduleLivenessCheck = () => {
+      livenessHandle = setTimeout(async () => {
+        await this.checkLiveness(ticket, taskAbortController);
+        if (!taskAbortController.signal.aborted) {
+          scheduleLivenessCheck();
+        }
+      }, this.workCheckFrequency.as('milliseconds'));
+    };
+    scheduleLivenessCheck();
 
     try {
       this.#workerState = {
@@ -248,6 +306,7 @@ export class TaskWorker {
         status: 'idle',
       };
       clearTimeout(timeoutHandle);
+      clearTimeout(livenessHandle);
     }
 
     await this.tryReleaseTask(ticket, taskSettings);
@@ -280,8 +339,10 @@ export class TaskWorker {
         .sendAt()
         .minus({ seconds: 1 }) // immediately, if "* * * * * *"
         .toUTC();
+      // We make a conversion here to make typescript happy, because the luxon versions of the cron library and here may not be the same
+      const timeConverted = DateTime.fromJSDate(time.toJSDate());
 
-      nextStartAt = this.nextRunAtRaw(time);
+      nextStartAt = TaskWorker.nextRunAtRaw(this.knex, timeConverted);
       startAt ||= nextStartAt;
     } else if (isManual) {
       nextStartAt = this.knex.raw('null');
@@ -308,8 +369,9 @@ export class TaskWorker {
           ? {
               settings_json: settingsJson,
               next_run_start_at: this.knex.raw(
-                `CASE WHEN ?? < ?? THEN ?? ELSE ?? END`,
+                `CASE WHEN ?? IS NULL OR ?? < ?? THEN ?? ELSE ?? END`,
                 [
+                  'next_run_start_at',
                   nextStartAt,
                   'next_run_start_at',
                   nextStartAt,
@@ -320,8 +382,9 @@ export class TaskWorker {
           : {
               settings_json: this.knex.ref('excluded.settings_json'),
               next_run_start_at: this.knex.raw(
-                `CASE WHEN ?? < ?? THEN ?? ELSE ?? END`,
+                `CASE WHEN ?? IS NULL OR ?? < ?? THEN ?? ELSE ?? END`,
                 [
+                  `${DB_TASKS_TABLE}.next_run_start_at`,
                   nextStartAt,
                   `${DB_TASKS_TABLE}.next_run_start_at`,
                   nextStartAt,
@@ -333,45 +396,29 @@ export class TaskWorker {
   }
 
   /**
-   * Check if the task is ready to run
+   * Checks whether the current task ticket is still valid in the database.
+   * If the ticket has been cleared (e.g. by cancellation or janitor cleanup),
+   * aborts the task execution.
    */
-  async findReadyTask(): Promise<
-    | { result: 'not-ready-yet' }
-    | { result: 'abort' }
-    | { result: 'ready'; settings: TaskSettingsV2 }
-  > {
-    const [row] = await this.knex<DbTasksRow>(DB_TASKS_TABLE)
-      .where('id', '=', this.taskId)
-      .select({
-        settingsJson: 'settings_json',
-        ready: this.knex.raw(
-          `CASE
-            WHEN next_run_start_at <= ? AND current_run_ticket IS NULL THEN TRUE
-            ELSE FALSE
-          END`,
-          [this.knex.fn.now()],
-        ),
-      });
-
-    if (!row) {
-      this.logger.info(
-        'No longer able to find task; aborting and assuming that it has been unregistered or expired',
-      );
-      return { result: 'abort' };
-    } else if (!row.ready) {
-      return { result: 'not-ready-yet' };
-    }
-
+  private async checkLiveness(
+    ticket: string,
+    taskAbortController: AbortController,
+  ): Promise<void> {
     try {
-      const obj = JSON.parse(row.settingsJson);
-      const settings = taskSettingsV2Schema.parse(obj);
-      return { result: 'ready', settings };
+      const [row] = await this.knex<DbTasksRow>(DB_TASKS_TABLE)
+        .where('id', '=', this.taskId)
+        .select('current_run_ticket');
+
+      if (!row || row.current_run_ticket !== ticket) {
+        this.logger.info(
+          `Task ticket for "${this.taskId}" is no longer valid; aborting execution`,
+        );
+        taskAbortController.abort();
+      }
     } catch (e) {
-      this.logger.info(
-        `Task "${this.taskId}" is no longer able to parse task settings; aborting and assuming that a ` +
-          `newer version of the task has been issued and being handled by other workers, ${e}`,
+      this.logger.warn(
+        `Failed to check liveness for task "${this.taskId}", ${e}`,
       );
-      return { result: 'abort' };
     }
   }
 
@@ -405,46 +452,49 @@ export class TaskWorker {
     return rows === 1;
   }
 
+  private static computeNextRunStartAt(
+    knex: Knex,
+    settings: TaskSettingsV2,
+  ): Knex.Raw {
+    const isManual = settings?.cadence === 'manual';
+    const isDuration = settings?.cadence.startsWith('P');
+    const isCron = !isManual && !isDuration;
+
+    if (isCron) {
+      const time = new CronTime(settings.cadence).sendAt().toUTC();
+      const timeConverted = DateTime.fromJSDate(time.toJSDate());
+      return TaskWorker.nextRunAtRaw(knex, timeConverted);
+    }
+
+    if (isManual) {
+      return knex.raw('null');
+    }
+
+    const dt = Duration.fromISO(settings.cadence).as('seconds');
+
+    if (knex.client.config.client.includes('sqlite3')) {
+      return knex.raw(`max(datetime(next_run_start_at, ?), datetime('now'))`, [
+        `+${dt} seconds`,
+      ]);
+    }
+
+    if (knex.client.config.client.includes('mysql')) {
+      return knex.raw(
+        `greatest(next_run_start_at + interval ${dt} second, now())`,
+      );
+    }
+
+    return knex.raw(
+      `greatest(next_run_start_at + interval '${dt} seconds', now())`,
+    );
+  }
+
   async tryReleaseTask(
     ticket: string,
     settings: TaskSettingsV2,
     error?: Error,
   ): Promise<boolean> {
-    const isManual = settings?.cadence === 'manual';
-    const isDuration = settings?.cadence.startsWith('P');
-    const isCron = !isManual && !isDuration;
-
-    let nextRun: Knex.Raw;
-    if (isCron) {
-      const time = new CronTime(settings.cadence).sendAt().toUTC();
-      this.logger.debug(`task: ${this.taskId} will next occur around ${time}`);
-
-      nextRun = this.nextRunAtRaw(time);
-    } else if (isManual) {
-      nextRun = this.knex.raw('null');
-    } else {
-      const dt = Duration.fromISO(settings.cadence).as('seconds');
-      this.logger.debug(
-        `task: ${this.taskId} will next occur around ${DateTime.now().plus({
-          seconds: dt,
-        })}`,
-      );
-
-      if (this.knex.client.config.client.includes('sqlite3')) {
-        nextRun = this.knex.raw(
-          `max(datetime(next_run_start_at, ?), datetime('now'))`,
-          [`+${dt} seconds`],
-        );
-      } else if (this.knex.client.config.client.includes('mysql')) {
-        nextRun = this.knex.raw(
-          `greatest(next_run_start_at + interval ${dt} second, now())`,
-        );
-      } else {
-        nextRun = this.knex.raw(
-          `greatest(next_run_start_at + interval '${dt} seconds', now())`,
-        );
-      }
-    }
+    const nextRun = TaskWorker.computeNextRunStartAt(this.knex, settings);
 
     const rows = await this.knex<DbTasksRow>(DB_TASKS_TABLE)
       .where('id', '=', this.taskId)
@@ -463,12 +513,13 @@ export class TaskWorker {
     return rows === 1;
   }
 
-  private nextRunAtRaw(time: DateTime): Knex.Raw {
-    if (this.knex.client.config.client.includes('sqlite3')) {
-      return this.knex.raw('datetime(?)', [time.toISO()]);
-    } else if (this.knex.client.config.client.includes('mysql')) {
-      return this.knex.raw(`?`, [time.toSQL({ includeOffset: false })]);
+  private static nextRunAtRaw(knex: Knex, time: DateTime): Knex.Raw {
+    if (knex.client.config.client.includes('sqlite3')) {
+      return knex.raw('datetime(?)', [time.toISO()]);
     }
-    return this.knex.raw(`?`, [time.toISO()]);
+    if (knex.client.config.client.includes('mysql')) {
+      return knex.raw(`?`, [time.toSQL({ includeOffset: false })]);
+    }
+    return knex.raw(`?`, [time.toISO()]);
   }
 }

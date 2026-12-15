@@ -27,11 +27,11 @@ import {
   stringifyEntityRef,
 } from '@backstage/catalog-model';
 import { Config } from '@backstage/config';
-import { assertError, InputError, NotFoundError } from '@backstage/errors';
+import { InputError, NotFoundError, toError } from '@backstage/errors';
 import { CatalogService } from '@backstage/plugin-catalog-node';
 import { TemplateEntityV1beta3 } from '@backstage/plugin-scaffolder-common';
 import fs from 'fs-extra';
-import os from 'os';
+import os from 'node:os';
 
 export async function getWorkingDirectory(
   config: Config,
@@ -47,13 +47,13 @@ export async function getWorkingDirectory(
     await fs.access(workingDirectory, fs.constants.F_OK | fs.constants.W_OK);
     logger.info(`using working directory: ${workingDirectory}`);
   } catch (err) {
-    assertError(err);
+    const error = toError(err);
     logger.error(
       `working directory ${workingDirectory} ${
-        err.code === 'ENOENT' ? 'does not exist' : 'is not writable'
+        error.code === 'ENOENT' ? 'does not exist' : 'is not writable'
       }`,
     );
-    throw err;
+    throw error;
   }
   return workingDirectory;
 }
@@ -97,7 +97,7 @@ export async function findTemplate(options: {
 }): Promise<TemplateEntityV1beta3> {
   const { entityRef, catalog, credentials } = options;
 
-  if (entityRef.kind.toLocaleLowerCase('en-US') !== 'template') {
+  if (entityRef.kind.toLowerCase() !== 'template') {
     throw new InputError(`Invalid kind, only 'Template' kind is supported`);
   }
 

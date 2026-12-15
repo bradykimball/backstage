@@ -19,6 +19,8 @@ import {
   createExtensionBlueprint,
   ExtensionBoundary,
   RouteRef,
+  TranslationRefTuple,
+  translationApiRef,
 } from '@backstage/frontend-plugin-api';
 import {
   entityContentTitleDataRef,
@@ -26,11 +28,16 @@ import {
   entityFilterExpressionDataRef,
   entityContentGroupDataRef,
   defaultEntityContentGroups,
+  entityContentIconDataRef,
 } from './extensionData';
-import { EntityPredicate } from '../predicates/types';
+import {
+  FilterPredicate,
+  createZodV4FilterPredicateSchema,
+} from '@backstage/filter-predicates';
 import { resolveEntityFilterData } from './resolveEntityFilterData';
-import { createEntityPredicateSchema } from '../predicates/createEntityPredicateSchema';
 import { Entity } from '@backstage/catalog-model';
+import { ReactElement } from 'react';
+import { z } from 'zod/v4';
 
 /**
  * @alpha
@@ -43,25 +50,29 @@ export const EntityContentBlueprint = createExtensionBlueprint({
     coreExtensionData.reactElement,
     coreExtensionData.routePath,
     entityContentTitleDataRef,
+    coreExtensionData.titleTranslation.optional(),
     coreExtensionData.routeRef.optional(),
     entityFilterFunctionDataRef.optional(),
     entityFilterExpressionDataRef.optional(),
     entityContentGroupDataRef.optional(),
+    entityContentIconDataRef.optional(),
   ],
   dataRefs: {
     title: entityContentTitleDataRef,
+    titleTranslation: coreExtensionData.titleTranslation,
     filterFunction: entityFilterFunctionDataRef,
     filterExpression: entityFilterExpressionDataRef,
     group: entityContentGroupDataRef,
+    icon: entityContentIconDataRef,
   },
-  config: {
-    schema: {
-      path: z => z.string().optional(),
-      title: z => z.string().optional(),
-      filter: z =>
-        z.union([z.string(), createEntityPredicateSchema(z)]).optional(),
-      group: z => z.literal(false).or(z.string()).optional(),
-    },
+  configSchema: {
+    path: z.string().optional(),
+    title: z.string().optional(),
+    filter: z
+      .union([z.string(), createZodV4FilterPredicateSchema()])
+      .optional(),
+    group: z.literal(false).or(z.string()).optional(),
+    icon: z.string().optional(),
   },
   *factory(
     params: {
@@ -74,23 +85,43 @@ export const EntityContentBlueprint = createExtensionBlueprint({
        * @deprecated Use the `path` param instead.
        */
       defaultTitle?: [Error: `Use the 'title' param instead`];
-      title: string;
+      /** A plain title or a message reference resolved using the translation API. */
+      title: string | TranslationRefTuple<undefined>;
       /**
        * @deprecated Use the `path` param instead.
        */
       defaultGroup?: [Error: `Use the 'group' param instead`];
       group?: keyof typeof defaultEntityContentGroups | (string & {});
+      icon?: string | ReactElement;
       loader: () => Promise<JSX.Element>;
       routeRef?: RouteRef;
-      filter?: string | EntityPredicate | ((entity: Entity) => boolean);
+      filter?: string | FilterPredicate | ((entity: Entity) => boolean);
     },
-    { node, config },
+    { node, config, apis },
   ) {
     // TODO(blam): Remove support for all the `default*` props in the future, this breaks backwards compatibility without it
     // As this is marked as BREAKING ALPHA, it doesn't affect the public API so it falls in range and gets picked
     // up by packages that depend on `catalog-react`.
     const path = config.path ?? params.path ?? params.defaultPath;
-    const title = config.title ?? params.title ?? params.defaultTitle;
+    const translation =
+      typeof params.title === 'object' ? params.title : undefined;
+    const translationApi =
+      translation && config.title === undefined
+        ? apis.get(translationApiRef)
+        : undefined;
+    if (translation && config.title === undefined && !translationApi) {
+      throw new Error(
+        `Translation API (core.translation) is required to resolve title '${translation.ref.id}:${translation.key}'`,
+      );
+    }
+    const title =
+      config.title ??
+      (typeof params.title === 'object'
+        ? translationApi!
+            .getTranslation<Record<string, string>>(params.title.ref)
+            .t(params.title.key)
+        : params.title ?? params.defaultTitle);
+    const icon = config.icon ?? params.icon;
     const group = config.group ?? params.group ?? params.defaultGroup;
 
     yield coreExtensionData.reactElement(
@@ -100,6 +131,9 @@ export const EntityContentBlueprint = createExtensionBlueprint({
     yield coreExtensionData.routePath(path);
 
     yield entityContentTitleDataRef(title);
+    if (translation) {
+      yield coreExtensionData.titleTranslation(translation);
+    }
 
     if (params.routeRef) {
       yield coreExtensionData.routeRef(params.routeRef);
@@ -109,6 +143,9 @@ export const EntityContentBlueprint = createExtensionBlueprint({
 
     if (group && typeof group === 'string') {
       yield entityContentGroupDataRef(group);
+    }
+    if (icon) {
+      yield entityContentIconDataRef(icon);
     }
   },
 });

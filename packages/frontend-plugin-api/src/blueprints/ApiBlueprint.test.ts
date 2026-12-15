@@ -15,12 +15,45 @@
  */
 
 import { createExtensionInput } from '../wiring';
+import { z } from 'zod/v4';
 import { ApiBlueprint } from './ApiBlueprint';
-import { createApiRef } from '@backstage/core-plugin-api';
+import { createApiFactory, createApiRef } from '../apis/system';
 
 describe('ApiBlueprint', () => {
+  it('should retain promise values in factory and dependency types', async () => {
+    const dependency = createApiRef<Promise<{ value: string }>>().with({
+      id: 'test.dependency',
+    });
+    const api = createApiRef<Promise<string>>().with({ id: 'test.api' });
+    const factory = createApiFactory({
+      api,
+      deps: { dependency },
+      factory: async deps => {
+        const promise: Promise<{ value: string }> = deps.dependency;
+        return (await promise).value;
+      },
+    });
+    expect(
+      ApiBlueprint.make({ params: defineParams => defineParams(factory) }),
+    ).toBeDefined();
+    const result: Promise<string> = factory.factory({
+      dependency: Promise.resolve({ value: 'API' }),
+    });
+    await expect(result).resolves.toBe('API');
+
+    ApiBlueprint.make({
+      params: defineParams =>
+        defineParams({
+          api: createApiRef<string>().with({ id: 'test.direct' }),
+          deps: {},
+          // @ts-expect-error A promise-returning factory needs a promise-valued API ref.
+          factory: async () => 'API',
+        }),
+    });
+  });
+
   it('should create an extension with sensible defaults', () => {
-    const api = createApiRef<{ foo: string }>({ id: 'test' });
+    const api = createApiRef<{ foo: string }>().with({ id: 'test' });
 
     const extension = ApiBlueprint.make({
       params: defineParams =>
@@ -43,6 +76,7 @@ describe('ApiBlueprint', () => {
         "configSchema": undefined,
         "disabled": false,
         "factory": [Function],
+        "if": undefined,
         "inputs": {},
         "kind": "api",
         "name": "test",
@@ -57,8 +91,8 @@ describe('ApiBlueprint', () => {
   });
 
   it('should properly type the API factory', () => {
-    const fooApi = createApiRef<{ foo: string }>({ id: 'foo' });
-    const barApi = createApiRef<{ bar: string }>({ id: 'bar' });
+    const fooApi = createApiRef<{ foo: string }>().with({ id: 'foo' });
+    const barApi = createApiRef<{ bar: string }>().with({ id: 'bar' });
 
     expect('test').not.toBe('failing without assertions');
 
@@ -152,14 +186,12 @@ describe('ApiBlueprint', () => {
   });
 
   it('should create an extension with custom factory', () => {
-    const api = createApiRef<{ foo: string }>({ id: 'test' });
+    const api = createApiRef<{ foo: string }>().with({ id: 'test' });
     const factory = jest.fn(() => ({ foo: 'bar' }));
 
     const extension = ApiBlueprint.makeWithOverrides({
-      config: {
-        schema: {
-          test: z => z.string().default('test'),
-        },
+      configSchema: {
+        test: z.string().default('test'),
       },
       inputs: {
         test: createExtensionInput([ApiBlueprint.dataRefs.factory]),
@@ -182,31 +214,29 @@ describe('ApiBlueprint', () => {
         },
         "configSchema": {
           "parse": [Function],
-          "schema": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "additionalProperties": false,
-            "properties": {
-              "test": {
-                "default": "test",
-                "type": "string",
-              },
-            },
-            "type": "object",
-          },
+          "schema": [Function],
         },
         "disabled": false,
         "factory": [Function],
+        "if": undefined,
         "inputs": {
           "test": {
             "$$type": "@backstage/ExtensionInput",
             "config": {
+              "internal": false,
               "optional": false,
               "singleton": false,
+            },
+            "context": {
+              "input": "test",
+              "kind": "api",
+              "name": "test",
             },
             "extensionData": [
               [Function],
             ],
             "replaces": undefined,
+            "withContext": [Function],
           },
         },
         "kind": "api",

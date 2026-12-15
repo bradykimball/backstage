@@ -23,6 +23,7 @@ import { Table, TableColumn, TableFilter } from './Table';
 export default {
   title: 'Data Display/Table',
   component: Table,
+  tags: ['!manifest'],
 };
 
 const useStyles = makeStyles(theme => ({
@@ -250,8 +251,8 @@ export const SubvalueTable = () => {
         row: any, // Only needed if you want subvalue searchable
       ) =>
         `${row.col1} ${row.subvalue}`
-          .toLocaleUpperCase('en-US')
-          .includes(query.toLocaleUpperCase('en-US')),
+          .toUpperCase()
+          .includes(query.toUpperCase()),
       field: 'col1',
       highlight: true,
       render: (row: any): ReactNode => (

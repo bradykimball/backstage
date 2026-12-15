@@ -14,7 +14,13 @@
  * limitations under the License.
  */
 
-import { isValidElement, useState, useCallback, useMemo } from 'react';
+import {
+  isValidElement,
+  useState,
+  useCallback,
+  useMemo,
+  useEffect,
+} from 'react';
 import { Layout, Layouts, Responsive, WidthProvider } from 'react-grid-layout';
 import {
   ElementCollection,
@@ -88,6 +94,15 @@ const useStyles = makeStyles((theme: Theme) =>
       '&.edit > :active': {
         cursor: 'move',
       },
+    },
+    layoutLabel: {
+      position: 'absolute',
+      bottom: 4,
+      left: 8,
+      fontSize: '0.7rem',
+      color: theme.palette.text.disabled,
+      pointerEvents: 'none',
+      zIndex: 1,
     },
   }),
 );
@@ -220,10 +235,20 @@ export const CustomHomepageGrid = (props: CustomHomepageGridProps) => {
       ? convertConfigToDefaultWidgets(props.config, availableWidgets)
       : [];
   }, [props.config, availableWidgets]);
-  const [widgets, setWidgets, isStorageLoading] = useHomeStorage(defaultLayout);
+  const [storedWidgets, storeWidgets, isStorageLoading] =
+    useHomeStorage(defaultLayout);
+  const [widgets, setWidgets] = useState(storedWidgets);
+
+  const preventDuplicateWidgets = props.preventDuplicateWidgets ?? false;
+
   const [addWidgetDialogOpen, setAddWidgetDialogOpen] = useState(false);
   const editModeOn = widgets.find(w => w.layout.isResizable) !== undefined;
   const [editMode, setEditMode] = useState(editModeOn);
+
+  useEffect(() => {
+    setWidgets(storedWidgets);
+  }, [storedWidgets]);
+
   const getWidgetByName = (name: string) => {
     return availableWidgets.find(widget => widget.name === name);
   };
@@ -232,6 +257,16 @@ export const CustomHomepageGrid = (props: CustomHomepageGridProps) => {
     return key.split('__')[0];
   };
   const { t } = useTranslationRef(homeTranslationRef);
+
+  const getAvailableWidgets = () => {
+    if (!preventDuplicateWidgets) {
+      return availableWidgets;
+    }
+    const usedWidgetNames = new Set(
+      widgets.map(w => getWidgetNameFromKey(w.id)),
+    );
+    return availableWidgets.filter(widget => !usedWidgetNames.has(widget.name));
+  };
 
   const handleAdd = (widget: Widget) => {
     const widgetId = `${widget.name}__${widgets.length + 1}${Math.random()
@@ -287,16 +322,21 @@ export const CustomHomepageGrid = (props: CustomHomepageGridProps) => {
 
   const changeEditMode = (mode: boolean) => {
     setEditMode(mode);
-    setWidgets(
-      widgets.map(w => {
-        const resizable = w.resizable === false ? false : mode;
-        const movable = w.movable === false ? false : mode;
-        return {
-          ...w,
-          layout: { ...w.layout, isDraggable: movable, isResizable: resizable },
-        };
-      }),
-    );
+
+    const newWidgets = widgets.map(w => {
+      const resizable = w.resizable === false ? false : mode;
+      const movable = w.movable === false ? false : mode;
+      return {
+        ...w,
+        layout: { ...w.layout, isDraggable: movable, isResizable: resizable },
+      };
+    });
+
+    if (mode) {
+      setWidgets(newWidgets);
+    } else {
+      storeWidgets(newWidgets);
+    }
   };
 
   const handleLayoutChange = (newLayout: Layout[], _: Layouts) => {
@@ -329,6 +369,11 @@ export const CustomHomepageGrid = (props: CustomHomepageGridProps) => {
     );
   };
 
+  const handleCancel = () => {
+    setWidgets(storedWidgets);
+    setEditMode(false);
+  };
+
   if (isStorageLoading) {
     return <Progress />;
   }
@@ -344,13 +389,20 @@ export const CustomHomepageGrid = (props: CustomHomepageGridProps) => {
           changeEditMode={changeEditMode}
           defaultConfigAvailable={props.config !== undefined}
           restoreDefault={handleRestoreDefaultConfig}
+          cancel={handleCancel}
         />
       </ContentHeader>
       <Dialog
         open={addWidgetDialogOpen}
         onClose={() => setAddWidgetDialogOpen(false)}
       >
-        <AddWidgetDialog widgets={availableWidgets} handleAdd={handleAdd} />
+        {/* Only mount when open so the list does not update (e.g. remove the added widget) before the modal closes */}
+        {addWidgetDialogOpen && (
+          <AddWidgetDialog
+            widgets={getAvailableWidgets()}
+            handleAdd={handleAdd}
+          />
+        )}
       </Dialog>
       {!editMode && widgets.length === 0 && (
         <Typography variant="h5" align="center">
@@ -403,14 +455,19 @@ export const CustomHomepageGrid = (props: CustomHomepageGridProps) => {
                 <widget.component.type {...widgetProps} />
               </ErrorBoundary>
               {editMode && (
-                <WidgetSettingsOverlay
-                  id={l.i}
-                  widget={widget}
-                  handleRemove={handleRemove}
-                  handleSettingsSave={handleSettingsSave}
-                  settings={w.settings}
-                  deletable={w.deletable}
-                />
+                <>
+                  <Typography variant="caption" className={styles.layoutLabel}>
+                    column: {l.x}, row: {l.y}, width: {l.w}, height: {l.h}
+                  </Typography>
+                  <WidgetSettingsOverlay
+                    id={l.i}
+                    widget={widget}
+                    handleRemove={handleRemove}
+                    handleSettingsSave={handleSettingsSave}
+                    settings={w.settings}
+                    deletable={w.deletable}
+                  />
+                </>
               )}
             </div>
           );

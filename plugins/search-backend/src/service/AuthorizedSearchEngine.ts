@@ -38,7 +38,7 @@ import {
 } from '@backstage/plugin-search-backend-node';
 import { Config } from '@backstage/config';
 import { InputError } from '@backstage/errors';
-import { Writable } from 'stream';
+import { Writable } from 'node:stream';
 import { AuthService, PermissionsService } from '@backstage/backend-plugin-api';
 
 export function decodePageCursor(pageCursor?: string): { page: number } {
@@ -136,7 +136,7 @@ export class AuthorizedSearchEngine implements SearchEngine {
 
           // No permission configured for this document type - always allow.
           if (!permission) {
-            return { result: AuthorizeResult.ALLOW as const };
+            return { result: AuthorizeResult.ALLOW };
           }
 
           // Resource permission supplied, so we need to check for conditional decisions.
@@ -153,6 +153,15 @@ export class AuthorizedSearchEngine implements SearchEngine {
     const authorizedTypes = requestedTypes.filter(
       type => typeDecisions[type]?.result !== AuthorizeResult.DENY,
     );
+
+    if (authorizedTypes.length === 0) {
+      return {
+        results: [],
+        nextPageCursor: undefined,
+        previousPageCursor: undefined,
+        numberOfResults: undefined,
+      };
+    }
 
     const resultByResultFilteringRequired = authorizedTypes.some(
       type => typeDecisions[type]?.result === AuthorizeResult.CONDITIONAL,

@@ -13,73 +13,34 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { join, takeWhile, trimEnd, trimStart } from 'lodash';
+import lodash from 'lodash';
 import { GerritIntegrationConfig } from './config';
 
 const GERRIT_BODY_PREFIX = ")]}'";
 
 /**
- * Parse a Gitiles URL and return branch, file path and project.
+ * Builds the base path of a gitiles URL by removing the file path from the
+ * end of the parsed URL.
  *
  * @remarks
  *
- * Gerrit only handles code reviews so it does not have a native way to browse
- * or showing the content of gits. Image if Github only had the "pull requests"
- * tab.
- *
- * Any source code browsing is instead handled by optional services outside
- * Gerrit. The url format chosen for the Gerrit url reader is the one used by
- * the Gitiles project. Gerrit will work perfectly with Backstage without
- * having Gitiles installed but there are some places in the Backstage GUI
- * with links to the url used by the url reader. These will not work unless
- * the urls point to an actual Gitiles installation.
- *
- * Gitiles url:
- * https://g.com/optional_path/\{project\}/+/refs/heads/\{branch\}/\{filePath\}
- * https://g.com/a/optional_path/\{project\}/+/refs/heads/\{branch\}/\{filePath\}
- *
- *
- * @param url - An URL pointing to a file stored in git.
- * @public
- * @deprecated `parseGerritGitilesUrl` is deprecated. Use
- *  {@link parseGitilesUrlRef} instead.
+ * The base path is derived from the parsed URL rather than by removing text
+ * from the raw URL string, so that the result is always on the same origin as
+ * the input URL, even when the file path text occurs elsewhere in the URL.
  */
-export function parseGerritGitilesUrl(
-  config: GerritIntegrationConfig,
-  url: string,
-): { branch: string; filePath: string; project: string } {
-  const baseUrlParse = new URL(config.gitilesBaseUrl!);
-  const urlParse = new URL(url);
-
-  // Remove the gerrit authentication prefix '/a/' from the url
-  // In case of the gitilesBaseUrl is https://review.gerrit.com/plugins/gitiles
-  // and the url provided is https://review.gerrit.com/a/plugins/gitiles/...
-  // remove the prefix only if the pathname start with '/a/'
-  const urlPath = urlParse.pathname
-    .substring(urlParse.pathname.startsWith('/a/') ? 2 : 0)
-    .replace(baseUrlParse.pathname, '');
-
-  const parts = urlPath.split('/').filter(p => !!p);
-
-  const projectEndIndex = parts.indexOf('+');
-
-  if (projectEndIndex <= 0) {
-    throw new Error(`Unable to parse project from url: ${url}`);
+function getGitilesBasePath(url: string, path: string): string {
+  const basePath = new URL(url);
+  basePath.username = '';
+  basePath.password = '';
+  basePath.search = '';
+  basePath.hash = '';
+  if (path) {
+    const pathname = lodash.trimEnd(basePath.pathname, '/');
+    if (pathname.endsWith(path)) {
+      basePath.pathname = pathname.slice(0, pathname.length - path.length);
+    }
   }
-  const project = trimStart(parts.slice(0, projectEndIndex).join('/'), '/');
-
-  const branchIndex = parts.indexOf('heads');
-  if (branchIndex <= 0) {
-    throw new Error(`Unable to parse branch from url: ${url}`);
-  }
-  const branch = parts[branchIndex + 1];
-  const filePath = parts.slice(branchIndex + 2).join('/');
-
-  return {
-    branch,
-    filePath: filePath === '' ? '/' : filePath,
-    project,
-  };
+  return lodash.trimEnd(basePath.toString(), '/');
 }
 
 /**
@@ -117,7 +78,7 @@ export function parseGitilesUrlRef(
   // In case of the gitilesBaseUrl is https://review.gerrit.com/plugins/gitiles
   // and the url provided is https://review.gerrit.com/a/plugins/gitiles/...
   // remove the prefix only if the pathname start with '/a/'
-  const urlPath = trimStart(
+  const urlPath = lodash.trimStart(
     urlParse.pathname
       .substring(urlParse.pathname.startsWith('/a/') ? 2 : 0)
       .replace(baseUrlParse.pathname, ''),
@@ -126,39 +87,39 @@ export function parseGitilesUrlRef(
 
   // Find the project by taking everything up to "/+/".
   const parts = urlPath.split('/').filter(p => !!p);
-  const projectParts = takeWhile(parts, p => p !== '+');
+  const projectParts = lodash.takeWhile(parts, p => p !== '+');
   if (projectParts.length === 0) {
     throw new Error(`Unable to parse gitiles url: ${url}`);
   }
   // Also remove the "+" after the project.
   const rest = parts.slice(projectParts.length + 1);
-  const project = join(projectParts, '/');
+  const project = lodash.join(projectParts, '/');
 
   // match <project>/+/HEAD/<path>
   if (rest.length > 0 && rest[0] === 'HEAD') {
     const ref = rest.shift()!;
-    const path = join(rest, '/');
+    const path = lodash.join(rest, '/');
     return {
       project,
       ref,
       refType: 'head' as const,
       path: path || '/',
-      basePath: trimEnd(url.replace(path, ''), '/'),
+      basePath: getGitilesBasePath(url, path),
     };
   }
   // match <project>/+/<sha>/<path>
   if (rest.length > 0 && rest[0].length === 40) {
     const ref = rest.shift()!;
-    const path = join(rest, '/');
+    const path = lodash.join(rest, '/');
     return {
       project,
       ref,
       refType: 'sha' as const,
       path: path || '/',
-      basePath: trimEnd(url.replace(path, ''), '/'),
+      basePath: getGitilesBasePath(url, path),
     };
   }
-  const remainingPath = join(rest, '/');
+  const remainingPath = lodash.join(rest, '/');
   // Regexp for matching "refs/tags/<tag>" or "refs/heads/<branch>/"
   const refsRegexp = /^refs\/(?<refsReference>heads|tags)\/(?<ref>.*?)(\/|$)/;
   const result = refsRegexp.exec(remainingPath);
@@ -182,7 +143,7 @@ export function parseGitilesUrlRef(
       ref,
       refType,
       path: path || '/',
-      basePath: trimEnd(url.replace(path, ''), '/'),
+      basePath: getGitilesBasePath(url, path),
     };
   }
   throw new Error(`Unable to parse gitiles : ${url}`);
@@ -205,7 +166,7 @@ export function buildGerritGitilesUrl(
 ): string {
   return `${
     config.gitilesBaseUrl
-  }/${project}/+/refs/heads/${branch}/${trimStart(filePath, '/')}`;
+  }/${project}/+/refs/heads/${branch}/${lodash.trimStart(filePath, '/')}`;
 }
 
 /**
@@ -225,34 +186,10 @@ export function buildGerritEditUrl(
 ): string {
   return `${
     config.baseUrl
-  }/admin/repos/edit/repo/${project}/branch/refs/heads/${branch}/file/${trimStart(
+  }/admin/repos/edit/repo/${project}/branch/refs/heads/${branch}/file/${lodash.trimStart(
     filePath,
     '/',
   )}`;
-}
-
-/**
- * Build a Gerrit Gitiles archive url that targets a specific branch and path
- *
- * @param config - A Gerrit provider config.
- * @param project - The name of the git project
- * @param branch - The branch we will target.
- * @param filePath - The absolute file path.
- * @public
- * @deprecated `buildGerritGitilesArchiveUrl` is deprecated. Use
- *  {@link buildGerritGitilesArchiveUrlFromLocation} instead.
- */
-export function buildGerritGitilesArchiveUrl(
-  config: GerritIntegrationConfig,
-  project: string,
-  branch: string,
-  filePath: string,
-): string {
-  const archiveName =
-    filePath === '/' || filePath === '' ? '.tar.gz' : `/${filePath}.tar.gz`;
-  return `${getGitilesAuthenticationUrl(
-    config,
-  )}/${project}/+archive/refs/heads/${branch}${archiveName}`;
 }
 
 /**
@@ -297,11 +234,8 @@ export function buildGerritGitilesArchiveUrlFromLocation(
  * be used.
  *
  * @param config - A Gerrit provider config.
- * @public
  */
-export function getAuthenticationPrefix(
-  config: GerritIntegrationConfig,
-): string {
+function getAuthenticationPrefix(config: GerritIntegrationConfig): string {
   return config.password ? '/a/' : '/';
 }
 
@@ -350,11 +284,15 @@ export function getGerritBranchApiUrl(
   config: GerritIntegrationConfig,
   url: string,
 ) {
-  const { branch, project } = parseGerritGitilesUrl(config, url);
+  const { ref, refType, project } = parseGitilesUrlRef(config, url);
+
+  if (refType !== 'branch') {
+    throw new Error(`Unsupported gitiles ref type: ${refType}`);
+  }
 
   return `${config.baseUrl}${getAuthenticationPrefix(
     config,
-  )}projects/${encodeURIComponent(project)}/branches/${branch}`;
+  )}projects/${encodeURIComponent(project)}/branches/${ref}`;
 }
 
 /**
@@ -367,7 +305,7 @@ export function getGerritCloneRepoUrl(
   config: GerritIntegrationConfig,
   url: string,
 ) {
-  const { project } = parseGerritGitilesUrl(config, url);
+  const { project } = parseGitilesUrlRef(config, url);
 
   return `${config.cloneUrl}${getAuthenticationPrefix(config)}${project}`;
 }

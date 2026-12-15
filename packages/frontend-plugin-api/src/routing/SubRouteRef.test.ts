@@ -15,33 +15,32 @@
  */
 
 import { AnyRouteRefParams } from './types';
-import {
-  SubRouteRef,
-  createSubRouteRef,
-  toInternalSubRouteRef,
-} from './SubRouteRef';
-import { createRouteRef, toInternalRouteRef } from './RouteRef';
+import { SubRouteRef, createSubRouteRef } from './SubRouteRef';
+import { createRouteRef } from './RouteRef';
+import { OpaqueRouteRef, OpaqueSubRouteRef } from '@internal/frontend';
 
 const parent = createRouteRef();
 const parentX = createRouteRef({ params: ['x'] });
 
 describe('SubRouteRef', () => {
   it('should be created', () => {
-    const internalParent = toInternalRouteRef(createRouteRef());
+    const internalParent = OpaqueRouteRef.toInternal(createRouteRef());
     const routeRef: SubRouteRef = createSubRouteRef({
       parent: internalParent,
       path: '/foo',
     });
-    const internal = toInternalSubRouteRef(routeRef);
+    const internal = OpaqueSubRouteRef.toInternal(routeRef);
     expect(internal.path).toBe('/foo');
     expect(internal.T).toBe(undefined);
     expect(internal.getParent()).toBe(internalParent);
     expect(internal.getParams()).toEqual([]);
     expect(String(internal)).toMatch(
-      /SubRouteRef\{at \/foo with parent created at '.*SubRouteRef\.test\.ts.*'\}/,
+      /^subRouteRef\{path='\/foo',parent=routeRef\{id=undefined,at='.*SubRouteRef\.test\.ts.*'\}\}$/,
     );
     internalParent.setId('some-id');
-    expect(String(internal)).toBe('SubRouteRef{at /foo with parent some-id}');
+    expect(String(internal)).toMatch(
+      /^subRouteRef\{path='\/foo',parent=routeRef\{id=some-id,at='.*SubRouteRef\.test\.ts.*'\}\}$/,
+    );
   });
 
   it('should be created with params', () => {
@@ -49,7 +48,7 @@ describe('SubRouteRef', () => {
       parent,
       path: '/foo/:bar',
     });
-    const internal = toInternalSubRouteRef(routeRef);
+    const internal = OpaqueSubRouteRef.toInternal(routeRef);
     expect(internal.path).toBe('/foo/:bar');
     expect(internal.getParent()).toBe(parent);
     expect(internal.getParams()).toEqual(['bar']);
@@ -64,7 +63,7 @@ describe('SubRouteRef', () => {
       parent: parentX,
       path: '/foo/:y/:z',
     });
-    const internal = toInternalSubRouteRef(routeRef);
+    const internal = OpaqueSubRouteRef.toInternal(routeRef);
     expect(internal.path).toBe('/foo/:y/:z');
     expect(internal.getParent()).toBe(parentX);
     expect(internal.getParams()).toEqual(['x', 'y', 'z']);
@@ -75,10 +74,65 @@ describe('SubRouteRef', () => {
       parent: parentX,
       path: '/foo/bar',
     });
-    const internal = toInternalSubRouteRef(routeRef);
+    const internal = OpaqueSubRouteRef.toInternal(routeRef);
     expect(internal.path).toBe('/foo/bar');
     expect(internal.getParent()).toBe(parentX);
     expect(internal.getParams()).toEqual(['x']);
+  });
+
+  it('should be created with params from nested parents', () => {
+    const revisionRouteRef = createSubRouteRef({
+      parent,
+      path: '/:name/:revision',
+    });
+    const attachmentsRouteRef = createSubRouteRef({
+      parent: revisionRouteRef,
+      path: '/attachments',
+    });
+    const attachmentRouteRef: SubRouteRef<{
+      name: string;
+      revision: string;
+      attachmentId: string;
+    }> = createSubRouteRef({
+      parent: attachmentsRouteRef,
+      path: '/:attachmentId',
+    });
+
+    const attachmentsInternal =
+      OpaqueSubRouteRef.toInternal(attachmentsRouteRef);
+    expect(attachmentsInternal.path).toBe('/:name/:revision/attachments');
+    expect(attachmentsInternal.getParent()).toBe(parent);
+
+    const attachmentInternal = OpaqueSubRouteRef.toInternal(attachmentRouteRef);
+    expect(attachmentInternal.path).toBe(
+      '/:name/:revision/attachments/:attachmentId',
+    );
+    expect(attachmentInternal.getParent()).toBe(parent);
+    expect(attachmentInternal.getParams()).toEqual([
+      'name',
+      'revision',
+      'attachmentId',
+    ]);
+    expect(() =>
+      createSubRouteRef({
+        parent: attachmentsRouteRef,
+        path: '/:name',
+      }),
+    ).toThrow('SubRouteRef may not have params that overlap with its parent');
+
+    const malformedParent = createSubRouteRef({
+      parent,
+      path: '/malformed',
+    });
+    Object.assign(OpaqueSubRouteRef.toInternal(malformedParent), {
+      getParent: () => malformedParent,
+    });
+    expect(() =>
+      createSubRouteRef({
+        parent: malformedParent,
+        path: '/child',
+      }),
+    ).toThrow();
   });
 
   it.each([
@@ -133,7 +187,14 @@ describe('SubRouteRef', () => {
     checkSubRouteRef(_4, { y: '' });
     checkSubRouteRef(_4, { x: '', y: '' });
 
+    const _5 = createSubRouteRef({ parent: _4, path: '/:z' });
+    // @ts-expect-error
+    checkSubRouteRef(_5, { x: '', y: '' });
+    // @ts-expect-error
+    checkSubRouteRef(_5, { x: '', z: '' });
+    checkSubRouteRef(_5, { x: '', y: '', z: '' });
+
     // To avoid complains about missing expectations and unused vars
-    expect([_1, _2, _3, _4].join('')).toEqual(expect.any(String));
+    expect([_1, _2, _3, _4, _5].join('')).toEqual(expect.any(String));
   });
 });

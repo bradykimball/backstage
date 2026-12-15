@@ -37,7 +37,7 @@ the code.
 
 - [`docs/`](https://github.com/backstage/backstage/tree/master/docs) - This is
   where we keep all of our documentation Markdown files. These end up on
-  https://backstage.io/docs. Just keep in mind that changes to the
+  <https://backstage.io/docs>. Just keep in mind that changes to the
   [`sidebars.ts`](https://github.com/backstage/backstage/blob/master/microsite/sidebars.ts)
   file may be needed as sections are added/removed.
 
@@ -55,12 +55,10 @@ defined in
 [`package.json`](https://github.com/backstage/backstage/blob/master/package.json):
 
 ```json
- "workspaces": {
-    "packages": [
-      "packages/*",
-      "plugins/*"
-    ]
-  },
+  "workspaces": [
+    "packages/*",
+    "plugins/*"
+  ],
 ```
 
 Let's look at them individually.
@@ -96,7 +94,7 @@ are separated out into their own folder, see further down.
 - [`catalog-model/`](https://github.com/backstage/backstage/tree/master/packages/catalog-model) -
   You can consider this to be a library for working with the catalog of sorts.
   It contains the definition of an
-  [Entity](https://backstage.io/docs/features/software-catalog/references#docsNav),
+  [Entity](https://backstage.io/docs/features/software-catalog/descriptor-format),
   as well as validation and other logic related to it. This package can be used
   in both the frontend and the backend.
 
@@ -146,7 +144,10 @@ are separated out into their own folder, see further down.
 
 - [`dev-utils/`](https://github.com/backstage/backstage/tree/master/packages/dev-utils) -
   Helps you setup a plugin for isolated development so that it can be served
-  separately.
+  separately. This is for plugins using the legacy frontend system.
+
+- [`frontend-dev-utils/`](https://github.com/backstage/backstage/tree/master/packages/frontend-dev-utils) -
+  Utilities for developing frontend plugins using the new frontend system. Provides the `createDevApp` helper for setting up a minimal development app in a plugin's `dev/` entry point.
 
 - [`e2e-test/`](https://github.com/backstage/backstage/tree/master/packages/e2e-test) -
   Another CLI that can be run to try out what would happen if you build all the
@@ -164,7 +165,7 @@ are separated out into their own folder, see further down.
 - [`techdocs-node/`](https://github.com/backstage/backstage/tree/master/plugins/techdocs-node) -
   Common node.js functionalities for TechDocs, to be shared between
   [techdocs-backend](https://github.com/backstage/backstage/tree/master/plugins/techdocs-backend)
-  plugin and [techdocs-cli](https://github.com/backstage/techdocs-cli).
+  plugin and [techdocs-cli](https://github.com/backstage/backstage/tree/master/packages/techdocs-cli).
 
 - [`test-utils/`](https://github.com/backstage/backstage/tree/master/packages/test-utils) -
   This package contains general purpose testing facilities for testing a

@@ -28,16 +28,20 @@ import {
   TestApiProvider,
 } from '@backstage/test-utils';
 import { MembersListCard } from './MembersListCard';
-import {
-  groupA,
-  mockedCatalogApiSupportingGroups,
-} from '../../../../__testUtils__/catalogMocks';
 import { permissionApiRef } from '@backstage/plugin-permission-react';
 import { EntityLayout, catalogPlugin } from '@backstage/plugin-catalog';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Observable } from '@backstage/types';
 import { catalogApiMock } from '@backstage/plugin-catalog-react/testUtils';
+import {
+  groupA,
+  mockedCatalogApiSupportingGroups,
+} from '../../../../__testUtils__/catalogMocks';
+
+jest.mock('../../../UserAvatar', () => ({
+  UserAvatar: jest.fn(() => <div data-testid="user-avatar" />),
+}));
 
 const mockedStarredEntitiesApi: Partial<StarredEntitiesApi> = {
   starredEntitie$: () => {
@@ -124,19 +128,29 @@ describe('MemberTab Test', () => {
       },
     });
 
-    expect(screen.getByAltText('Tara MacGovern')).toHaveAttribute(
-      'src',
-      'https://example.com/staff/tara.jpeg',
-    );
+    expect(screen.getByText('Tara MacGovern')).toBeInTheDocument();
     expect(screen.getByText('tara-macgovern@example.com')).toBeInTheDocument();
-    expect(screen.getByText('Tara MacGovern').closest('a')).toHaveAttribute(
-      'href',
-      '/catalog/foo-bar/user/tara.macgovern',
-    );
-
     expect(screen.getByText('Super Awesome Developer')).toBeInTheDocument();
 
-    expect(screen.getByText('Members (1)')).toBeInTheDocument();
+    expect(screen.getByText('team-d members (1 of 1)')).toBeInTheDocument();
+  });
+
+  it('renders UserAvatar for each member', async () => {
+    await renderInTestApp(
+      <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
+        <EntityProvider entity={groupEntity}>
+          <MembersListCard />
+        </EntityProvider>
+      </TestApiProvider>,
+      {
+        mountedRoutes: {
+          '/catalog/:namespace/:kind/:name': entityRouteRef,
+          '/catalog': rootRouteRef,
+        },
+      },
+    );
+
+    expect(screen.getByTestId('user-avatar')).toBeInTheDocument();
   });
 
   it('Can render different member display title', async () => {
@@ -154,7 +168,7 @@ describe('MemberTab Test', () => {
       },
     );
 
-    expect(screen.getByText('Testers (1)')).toBeInTheDocument();
+    expect(screen.getByText('Testers (1 of 1)')).toBeInTheDocument();
   });
 
   it('Can query a different relationship', async () => {
@@ -205,8 +219,7 @@ describe('MemberTab Test', () => {
           },
         },
       );
-      const toggleSwitch = screen.queryByRole('checkbox');
-      expect(toggleSwitch).toBeNull();
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     });
 
     it('Shows the aggregate members toggle if the showAggregateMembersToggle prop is true', async () => {
@@ -233,8 +246,9 @@ describe('MemberTab Test', () => {
           },
         },
       );
-      expect(screen.queryByRole('checkbox')).toBeInTheDocument();
+      expect(screen.getByRole('switch')).toBeInTheDocument();
     });
+
     it('Shows only direct members if the showAggregateMembersToggle prop is undefined', async () => {
       await renderInTestApp(
         <TestApiProvider
@@ -259,10 +273,9 @@ describe('MemberTab Test', () => {
           },
         },
       );
-      const displayedMemberNames = screen.queryAllByTestId('user-link');
       const duplicatedUserText = screen.getByText('Duplicated User');
       const groupAUserOneText = screen.getByText('Group A User One');
-      expect(displayedMemberNames).toHaveLength(2);
+      expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
       expect(duplicatedUserText).toBeInTheDocument();
       expect(groupAUserOneText).toBeInTheDocument();
       expect(
@@ -294,10 +307,9 @@ describe('MemberTab Test', () => {
           },
         },
       );
-      const displayedMemberNames = screen.queryAllByTestId('user-link');
       const duplicatedUserText = screen.getByText('Duplicated User');
       const groupAUserOneText = screen.getByText('Group A User One');
-      expect(displayedMemberNames).toHaveLength(2);
+      expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
       expect(duplicatedUserText).toBeInTheDocument();
       expect(groupAUserOneText).toBeInTheDocument();
       expect(
@@ -331,18 +343,16 @@ describe('MemberTab Test', () => {
       );
 
       // Should show only direct users on initial load
-      const displayedMemberNamesBefore = screen.queryAllByTestId('user-link');
-      expect(displayedMemberNamesBefore).toHaveLength(2);
+      expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
 
       // Click the toggle switch
-      await userEvent.click(screen.getByRole('checkbox'));
-      const displayedMemberNamesAfter = screen.queryAllByTestId('user-link');
+      await userEvent.click(screen.getByRole('switch'));
       const duplicatedUserText = screen.getByText('Duplicated User');
       const groupAUserOneText = screen.getByText('Group A User One');
       const groupBUserOneText = screen.getByText('Group B User One');
       const groupDUserOneText = screen.getByText('Group D User One');
       const groupEUserOneText = screen.getByText('Group E User One');
-      expect(displayedMemberNamesAfter).toHaveLength(5);
+      expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(5);
       expect(duplicatedUserText).toBeInTheDocument();
       expect(groupAUserOneText).toBeInTheDocument();
       expect(groupBUserOneText).toBeInTheDocument();
@@ -392,15 +402,13 @@ describe('MemberTab Test', () => {
     );
 
     // Should show aggregated users on initial load
-    const displayedMemberNamesBefore = screen.queryAllByTestId('user-link');
-    expect(displayedMemberNamesBefore).toHaveLength(5);
+    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(5);
 
     // Click the toggle switch
-    await userEvent.click(screen.getByRole('checkbox'));
+    await userEvent.click(screen.getByRole('switch'));
 
     // Should now show only direct users
-    const displayedMemberNamesAfter = screen.queryAllByTestId('user-link');
-    expect(displayedMemberNamesAfter).toHaveLength(2);
+    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(2);
   });
 
   it('Can show aggregated members without the aggregate members toggle', async () => {
@@ -428,11 +436,62 @@ describe('MemberTab Test', () => {
       },
     );
 
-    // aggregated relations checkbox should not be rendered
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    // aggregated relations switch should not be rendered
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 
     // Should show all descendant users on load
-    const displayedMemberNames = screen.queryAllByTestId('user-link');
-    expect(displayedMemberNames).toHaveLength(5);
+    expect(screen.getAllByRole('heading', { level: 4 })).toHaveLength(5);
+  });
+
+  describe('Search', () => {
+    it('filters members by name', async () => {
+      await renderInTestApp(
+        <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
+          <EntityProvider entity={groupEntity}>
+            <MembersListCard />
+          </EntityProvider>
+        </TestApiProvider>,
+        {
+          mountedRoutes: {
+            '/catalog/:namespace/:kind/:name': entityRouteRef,
+            '/catalog': rootRouteRef,
+          },
+        },
+      );
+
+      // type into the search field
+      await userEvent.type(screen.getByPlaceholderText(/search/i), 'Tara');
+
+      // Tara should show
+      expect(await screen.findByText('Tara MacGovern')).toBeInTheDocument();
+
+      // Someone else not in results should be missing
+      expect(screen.queryByText('Nigel Manning')).not.toBeInTheDocument();
+    });
+
+    it('shows no members message when search yields no results', async () => {
+      await renderInTestApp(
+        <TestApiProvider apis={[[catalogApiRef, catalogApi]]}>
+          <EntityProvider entity={groupEntity}>
+            <MembersListCard />
+          </EntityProvider>
+        </TestApiProvider>,
+        {
+          mountedRoutes: {
+            '/catalog/:namespace/:kind/:name': entityRouteRef,
+            '/catalog': rootRouteRef,
+          },
+        },
+      );
+
+      await userEvent.type(
+        screen.getByPlaceholderText(/search/i),
+        'XYZDoesNotExist',
+      );
+
+      expect(
+        screen.getByText(/Found no members matching/i),
+      ).toBeInTheDocument();
+    });
   });
 });

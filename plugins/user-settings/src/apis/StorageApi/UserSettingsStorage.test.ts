@@ -25,7 +25,8 @@ import {
   mockApis,
   registerMswTestHooks,
 } from '@backstage/test-utils';
-import { rest } from 'msw';
+import { createDeferred } from '@backstage/types';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { UserSettingsStorage } from './UserSettingsStorage';
 
@@ -41,14 +42,12 @@ describe('Persistent Storage API', () => {
   const mockIdentityApi = mockApis.identity({ token: 'a-token' });
   const mockIdentityApiFallback = mockApis.identity();
 
-  const createPersistentStorage = (
-    args?: Partial<{
-      fetchApi: FetchApi;
-      discoveryApi: DiscoveryApi;
-      errorApi: ErrorApi;
-      namespace?: string;
-    }>,
-  ): StorageApi => {
+  const createPersistentStorage = (args: {
+    fetchApi?: FetchApi;
+    discoveryApi?: DiscoveryApi;
+    errorApi?: ErrorApi;
+    namespace: string;
+  }): StorageApi => {
     return UserSettingsStorage.create({
       errorApi: mockErrorApi,
       fetchApi: new MockFetchApi(),
@@ -58,14 +57,12 @@ describe('Persistent Storage API', () => {
     });
   };
 
-  const createPersistentStorageFallback = (
-    args?: Partial<{
-      fetchApi: FetchApi;
-      discoveryApi: DiscoveryApi;
-      errorApi: ErrorApi;
-      namespace?: string;
-    }>,
-  ): StorageApi => {
+  const createPersistentStorageFallback = (args: {
+    fetchApi?: FetchApi;
+    discoveryApi?: DiscoveryApi;
+    errorApi?: ErrorApi;
+    namespace: string;
+  }): StorageApi => {
     return UserSettingsStorage.create({
       errorApi: mockErrorApi,
       fetchApi: new MockFetchApi(),
@@ -75,21 +72,17 @@ describe('Persistent Storage API', () => {
     });
   };
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Wait for server callbacks to settle before clearing the handlers.
+    // DataLoader delay is 10ms, so this should be plenty.
+    await new Promise(resolve => setTimeout(resolve, 100));
+
     jest.clearAllMocks();
+    server.resetHandlers();
   });
 
   it('should return undefined for values which are unset', async () => {
-    const storage = createPersistentStorage();
-
-    server.use(
-      rest.get(
-        `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (_req, res, ctx) => {
-          return res(ctx.json({ value: 'a' }));
-        },
-      ),
-    );
+    const storage = createPersistentStorage({ namespace: 'undefined' });
 
     expect(storage.snapshot('myfakekey').value).toBeUndefined();
     expect(storage.snapshot('myfakekey')).toEqual({
@@ -100,19 +93,19 @@ describe('Persistent Storage API', () => {
   });
 
   it('should allow setting of a simple data structure', async () => {
-    const storage = createPersistentStorage();
+    const storage = createPersistentStorage({ namespace: 'simple' });
     const dummyValue = 'a';
 
     server.use(
-      rest.put(
+      http.put(
         `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (req, res, ctx) => {
-          const body = await req.json();
+        async ({ request }) => {
+          const body = await request.json();
           const data = { value: dummyValue };
 
           expect(body).toEqual(data);
 
-          return res(ctx.json(data));
+          return HttpResponse.json(data);
         },
       ),
     );
@@ -121,21 +114,21 @@ describe('Persistent Storage API', () => {
   });
 
   it('should allow setting of a complex data structure', async () => {
-    const storage = createPersistentStorage();
+    const storage = createPersistentStorage({ namespace: 'complex' });
     const dummyValue = {
       some: 'nice data',
       with: { nested: 'values', nice: true },
     };
 
     server.use(
-      rest.put(
+      http.put(
         `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (req, res, ctx) => {
-          const body = await req.json();
+        async ({ request }) => {
+          const body = await request.json();
           const data = { value: dummyValue };
           expect(body).toEqual(data);
 
-          return res(ctx.json(data));
+          return HttpResponse.json(data);
         },
       ),
     );
@@ -144,7 +137,9 @@ describe('Persistent Storage API', () => {
   });
 
   it('should fallback set when user not logged in', async () => {
-    const storage = createPersistentStorageFallback();
+    const storage = createPersistentStorageFallback({
+      namespace: 'not-logged-in',
+    });
 
     const selectedKeyNextHandler = jest.fn();
     const dummyValue = 'my-value';
@@ -171,23 +166,29 @@ describe('Persistent Storage API', () => {
   });
 
   it('should subscribe to key changes when setting a new value', async () => {
-    const storage = createPersistentStorage();
+    const storage = createPersistentStorage({ namespace: 'key-change-set' });
 
     const wrongKeyNextHandler = jest.fn();
     const selectedKeyNextHandler = jest.fn();
     const mockData = { hello: 'im a great new value' };
 
+    const serverCall = createDeferred();
+
     server.use(
-      rest.put(
+      http.put(
         `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (req, res, ctx) => {
-          const body = await req.json();
+        async ({ request }) => {
+          const body = await request.json();
           const data = { value: mockData };
           expect(body).toEqual(data);
 
-          return res(ctx.json(data));
+          return HttpResponse.json(data);
         },
       ),
+      http.post(`${mockBaseUrl}/multiget`, async () => {
+        serverCall.resolve();
+        return HttpResponse.json([]);
+      }),
     );
 
     await new Promise<void>(resolve => {
@@ -212,21 +213,26 @@ describe('Persistent Storage API', () => {
       presence: 'present',
       value: mockData,
     });
+
+    await serverCall;
   });
 
   it('should subscribe to key changes when deleting a value', async () => {
-    const storage = createPersistentStorage();
+    const storage = createPersistentStorage({ namespace: 'key-change-delete' });
 
     const wrongKeyNextHandler = jest.fn();
     const selectedKeyNextHandler = jest.fn();
 
+    const serverCall = createDeferred();
+
     server.use(
-      rest.delete(
-        `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (_req, res, ctx) => {
-          return res(ctx.status(204));
-        },
-      ),
+      http.delete(`${mockBaseUrl}/buckets/:bucket/keys/:key`, async () => {
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post(`${mockBaseUrl}/multiget`, async () => {
+        serverCall.resolve();
+        return HttpResponse.json([]);
+      }),
     );
 
     await new Promise<void>(resolve => {
@@ -251,36 +257,38 @@ describe('Persistent Storage API', () => {
       presence: 'absent',
       value: undefined,
     });
+
+    await serverCall;
   });
 
   it('should not clash with other namespaces when creating buckets', async () => {
-    const rootStorage = createPersistentStorage();
+    const rootStorage = createPersistentStorage({ namespace: 'clash' });
     const selectedKeyNextHandler = jest.fn();
 
     server.use(
-      rest.put(
+      http.put(
         `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (req, res, ctx) => {
-          const { bucket, key } = req.params;
-          const { value } = await req.json();
+        async ({ request, params }) => {
+          const { bucket, key } = params;
+          const value = await request.json();
 
-          expect(bucket).toEqual('default.profile.something.deep');
+          expect(bucket).toEqual('clash.profile.something.deep');
           expect(key).toEqual('test2');
 
-          return res(ctx.json({ value }));
+          return HttpResponse.json(value);
         },
       ),
-      rest.get(
-        `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (req, res, ctx) => {
-          const { bucket, key } = req.params;
+      http.post(`${mockBaseUrl}/multiget`, async ({ request }) => {
+        const payload = (await request.json()) as {
+          items: { bucket: string; key: string }[];
+        };
+        const { bucket, key } = payload.items[0];
 
-          expect(bucket).toEqual('default.profile/something');
-          expect(key).toEqual('deep/test2');
+        expect(bucket).toEqual('clash.profile/something');
+        expect(key).toEqual('deep/test2');
 
-          return res(ctx.status(404));
-        },
-      ),
+        return new HttpResponse(null, { status: 404 });
+      }),
     );
 
     // when getting key test2 it will translate to default.profile.something.deep/test2
@@ -321,15 +329,13 @@ describe('Persistent Storage API', () => {
     });
 
     server.use(
-      rest.get(
-        `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (req, res, ctx) => {
-          const { bucket, key } = req.params;
-          expect(bucket).toEqual('Test.Mock.Thing');
-          expect(key).toEqual('key');
-          return res(ctx.text('{ invalid: json string }'));
-        },
-      ),
+      http.post(`${mockBaseUrl}/multiget`, async ({ request }) => {
+        const payload = await request.json();
+        expect(payload).toEqual({
+          items: [{ bucket: 'Test.Mock.Thing', key: 'key' }],
+        });
+        return HttpResponse.text('{ invalid: json string }');
+      }),
     );
 
     await new Promise<void>(resolve => {
@@ -353,17 +359,14 @@ describe('Persistent Storage API', () => {
   });
 
   it('should freeze the snapshot value', async () => {
-    const storage = createPersistentStorage();
+    const storage = createPersistentStorage({ namespace: 'freeze' });
     const selectedKeyNextHandler = jest.fn();
     const data = { foo: 'bar', baz: [{ foo: 'bar' }] };
 
     server.use(
-      rest.get(
-        `${mockBaseUrl}/buckets/:bucket/keys/:key`,
-        async (_req, res, ctx) => {
-          return res(ctx.json({ value: data }));
-        },
-      ),
+      http.post(`${mockBaseUrl}/multiget`, async () => {
+        return HttpResponse.json({ items: [{ value: data }] });
+      }),
     );
 
     await new Promise<void>(resolve => {
@@ -395,5 +398,113 @@ describe('Persistent Storage API', () => {
     expect(() => {
       snapshot.value.baz.push({ foo: 'buzz' });
     }).toThrow(/Cannot add property 1, object is not extensible/);
+  });
+
+  it('should batch multiple calls into one', async () => {
+    const storage = createPersistentStorage({ namespace: 'multiget' });
+    const selectedKeyNextHandler = jest.fn();
+    const selectedKeyNextHandlerCached = jest.fn();
+    const data1 = { foo: 'bar1', baz: [{ foo: 'bar1' }] };
+    const data2 = { foo: 'bar2', baz: [{ foo: 'bar2' }] };
+
+    let serverCalls = 0;
+
+    server.use(
+      http.post(`${mockBaseUrl}/multiget`, async ({ request }) => {
+        ++serverCalls;
+        const payload = (await request.json()) as {
+          items: { bucket: string; key: string }[];
+        };
+        const result = payload.items.map(item => {
+          if (item.key === 'key1') {
+            return { value: data1 };
+          } else if (item.key === 'key2') {
+            return { value: data2 };
+          }
+          return null;
+        });
+
+        return HttpResponse.json({ items: result });
+      }),
+    );
+
+    await Promise.all([
+      new Promise<void>(resolve => {
+        storage.observe$('key1').subscribe({
+          next: snapshot => {
+            selectedKeyNextHandler(snapshot);
+            if (snapshot.presence === 'present') {
+              resolve();
+            }
+          },
+        });
+
+        storage.snapshot('key1');
+      }),
+
+      new Promise<void>(resolve => {
+        storage.observe$('missing-key').subscribe({
+          next: snapshot => {
+            selectedKeyNextHandler(snapshot);
+            if (snapshot.presence === 'absent') {
+              resolve();
+            }
+          },
+        });
+
+        storage.snapshot('missing-key');
+      }),
+
+      new Promise<void>(resolve => {
+        storage.observe$('key2').subscribe({
+          next: snapshot => {
+            selectedKeyNextHandler(snapshot);
+            if (snapshot.presence === 'present') {
+              resolve();
+            }
+          },
+        });
+
+        storage.snapshot('key2');
+      }),
+    ]);
+
+    expect(selectedKeyNextHandler).toHaveBeenCalledWith({
+      key: 'key1',
+      presence: 'present',
+      value: data1,
+    });
+    expect(selectedKeyNextHandler).toHaveBeenCalledWith({
+      key: 'key2',
+      presence: 'present',
+      value: data2,
+    });
+    expect(selectedKeyNextHandler).toHaveBeenCalledWith({
+      key: 'missing-key',
+      presence: 'absent',
+    });
+    expect(mockErrorApi.post).not.toHaveBeenCalled();
+    expect(serverCalls).toBe(1);
+
+    // Get key1 again, should use cached value
+    await new Promise<void>(resolve => {
+      storage.observe$('key1').subscribe({
+        next: snapshot => {
+          selectedKeyNextHandlerCached(snapshot);
+          if (snapshot.presence === 'present') {
+            resolve();
+          }
+        },
+      });
+
+      storage.snapshot('key1');
+    });
+
+    expect(selectedKeyNextHandlerCached).toHaveBeenCalledWith({
+      key: 'key1',
+      presence: 'present',
+      value: data1,
+    });
+    expect(serverCalls).toBe(1);
   });
 });

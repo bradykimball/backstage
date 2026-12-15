@@ -14,29 +14,30 @@
  * limitations under the License.
  */
 
-import type { Meta, StoryObj } from '@storybook/react-vite';
+import { TestRouter } from '../../testUtils/TestRouter';
+import preview from '../../../../../.storybook/preview';
 import { MenuTrigger, MenuListBox, MenuListBoxItem } from './index';
 import { Button, Flex, Text } from '../..';
 import { useEffect, useState } from 'react';
 import { Selection } from 'react-aria-components';
-import { MemoryRouter } from 'react-router-dom';
 
-const meta = {
+import { BUIProvider } from '../../provider';
+
+const meta = preview.meta({
   title: 'Backstage UI/MenuListBox',
   component: MenuTrigger,
   decorators: [
     Story => (
-      <MemoryRouter>
-        <Story />
-      </MemoryRouter>
+      <TestRouter>
+        <BUIProvider>
+          <Story />
+        </BUIProvider>
+      </TestRouter>
     ),
   ],
-} satisfies Meta<typeof MenuTrigger>;
+});
 
-export default meta;
-type Story = StoryObj<typeof meta>;
-
-export const Default: Story = {
+export const Default = meta.story({
   args: {
     children: null,
   },
@@ -50,11 +51,11 @@ export const Default: Story = {
       </MenuListBox>
     </MenuTrigger>
   ),
-};
+});
 
-export const Controlled: Story = {
+export const Controlled = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => {
     const [selected, setSelected] = useState<Selection>(new Set(['paul']));
@@ -86,11 +87,11 @@ export const Controlled: Story = {
       </Flex>
     );
   },
-};
+});
 
-export const Virtualized: Story = {
+export const Virtualized = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => {
     const [pokemon, setPokemon] = useState<
@@ -114,18 +115,18 @@ export const Virtualized: Story = {
         <MenuListBox items={pokemon} virtualized>
           {pokemon.map((p, index) => (
             <MenuListBoxItem key={index} id={p.name}>
-              {p.name.charAt(0).toLocaleUpperCase('en-US') + p.name.slice(1)}
+              {p.name.charAt(0).toUpperCase() + p.name.slice(1)}
             </MenuListBoxItem>
           ))}
         </MenuListBox>
       </MenuTrigger>
     );
   },
-};
+});
 
-export const VirtualizedMaxHeight: Story = {
+export const VirtualizedMaxHeight = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => {
     const [pokemon, setPokemon] = useState<
@@ -149,11 +150,11 @@ export const VirtualizedMaxHeight: Story = {
         <MenuListBox items={pokemon} virtualized maxHeight="300px">
           {pokemon.map((p, index) => (
             <MenuListBoxItem key={index} id={p.name}>
-              {p.name.charAt(0).toLocaleUpperCase('en-US') + p.name.slice(1)}
+              {p.name.charAt(0).toUpperCase() + p.name.slice(1)}
             </MenuListBoxItem>
           ))}
         </MenuListBox>
       </MenuTrigger>
     );
   },
-};
+});

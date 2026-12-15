@@ -1,5 +1,330 @@
 # @backstage/plugin-scaffolder-backend-module-yeoman
 
+## 0.4.28
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.12.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.17
+  - @backstage/plugin-scaffolder-node@1.0.0
+
+## 0.4.28-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.12.0-next.1
+  - @backstage/plugin-scaffolder-node@1.0.0-next.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.17-next.1
+
+## 0.4.28-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.11.1-next.0
+  - @backstage/plugin-scaffolder-node@0.13.9-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.17-next.0
+
+## 0.4.27
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.11.0
+  - @backstage/plugin-scaffolder-node@0.13.8
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.16
+
+## 0.4.27-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.11.0-next.1
+  - @backstage/plugin-scaffolder-node@0.13.8-next.1
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.16-next.1
+
+## 0.4.27-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.8-next.0
+  - @backstage/backend-plugin-api@1.10.2-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.16-next.0
+
+## 0.4.26
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.7
+  - @backstage/backend-plugin-api@1.10.1
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.15
+
+## 0.4.26-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.7-next.1
+  - @backstage/backend-plugin-api@1.10.1-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.15-next.1
+
+## 0.4.26-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.7-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.15-next.0
+
+## 0.4.25
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.6
+  - @backstage/backend-plugin-api@1.10.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.14
+
+## 0.4.25-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.10.0-next.0
+  - @backstage/plugin-scaffolder-node@0.13.6-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.14-next.0
+
+## 0.4.24
+
+### Patch Changes
+
+- 5e92512: Fixed compatibility with yeoman-environment v4+, which is ESM-only. The previous require() call throws ERR_REQUIRE_ESM; replaced with dynamic import() and updated registration to match the v4+ API.
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.3
+  - @backstage/plugin-scaffolder-node@0.13.5
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.13
+
+## 0.4.24-next.1
+
+### Patch Changes
+
+- 5e92512: Fixed compatibility with yeoman-environment v4+, which is ESM-only. The previous require() call throws ERR_REQUIRE_ESM; replaced with dynamic import() and updated registration to match the v4+ API.
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.3-next.1
+
+## 0.4.24-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.3-next.0
+  - @backstage/plugin-scaffolder-node@0.13.5-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.13-next.0
+
+## 0.4.23
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.4
+  - @backstage/backend-plugin-api@1.9.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.12
+
+## 0.4.23-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.4-next.0
+  - @backstage/backend-plugin-api@1.9.2-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.12-next.0
+
+## 0.4.22
+
+### Patch Changes
+
+- 0c5e41f: Removed unused dependencies that had no imports in source code.
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.1
+  - @backstage/plugin-scaffolder-node@0.13.3
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.11
+
+## 0.4.22-next.0
+
+### Patch Changes
+
+- 0c5e41f: Removed unused dependencies that had no imports in source code.
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.1-next.0
+  - @backstage/plugin-scaffolder-node@0.13.3-next.0
+  - @backstage/types@1.2.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.11-next.0
+
+## 0.4.21
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.0
+  - @backstage/plugin-scaffolder-node@0.13.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.10
+
+## 0.4.21-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.9.0-next.1
+  - @backstage/plugin-scaffolder-node@0.13.1-next.1
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.10-next.1
+
+## 0.4.21-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.8.1-next.0
+  - @backstage/plugin-scaffolder-node@0.13.1-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.10-next.0
+  - @backstage/types@1.2.2
+
+## 0.4.20
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.8.0
+  - @backstage/plugin-scaffolder-node@0.13.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.9
+
+## 0.4.20-next.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.8.0-next.1
+  - @backstage/plugin-scaffolder-node@0.13.0-next.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.9-next.2
+
+## 0.4.20-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.13.0-next.1
+  - @backstage/backend-plugin-api@1.7.1-next.0
+  - @backstage/types@1.2.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.9-next.1
+
+## 0.4.20-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.7.1-next.0
+  - @backstage/types@1.2.2
+  - @backstage/plugin-scaffolder-node@0.12.6-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.9-next.0
+
+## 0.4.19
+
+### Patch Changes
+
+- 7455dae: Use node prefix on native imports
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.8
+  - @backstage/backend-plugin-api@1.7.0
+  - @backstage/plugin-scaffolder-node@0.12.5
+
+## 0.4.19-next.0
+
+### Patch Changes
+
+- 7455dae: Use node prefix on native imports
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.8-next.0
+  - @backstage/backend-plugin-api@1.7.0-next.0
+  - @backstage/plugin-scaffolder-node@0.12.4-next.0
+  - @backstage/types@1.2.2
+
+## 0.4.18
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.6.1
+  - @backstage/plugin-scaffolder-node@0.12.3
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.7
+
+## 0.4.18-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/plugin-scaffolder-node@0.12.3-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.7-next.1
+
+## 0.4.18-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.6.0
+  - @backstage/types@1.2.2
+  - @backstage/plugin-scaffolder-node@0.12.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.7-next.0
+
+## 0.4.17
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.6.0
+  - @backstage/plugin-scaffolder-node@0.12.2
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.6
+
+## 0.4.17-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.6.0-next.1
+  - @backstage/types@1.2.2
+  - @backstage/plugin-scaffolder-node@0.12.2-next.1
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.6-next.1
+
+## 0.4.17-next.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.5.1-next.0
+  - @backstage/plugin-scaffolder-node@0.12.2-next.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.6-next.0
+  - @backstage/types@1.2.2
+
+## 0.4.16
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.5.0
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.5
+  - @backstage/plugin-scaffolder-node@0.12.1
+
+## 0.4.16-next.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @backstage/backend-plugin-api@1.5.0-next.1
+  - @backstage/plugin-scaffolder-node@0.12.1-next.1
+  - @backstage/plugin-scaffolder-node-test-utils@0.3.5-next.1
+
 ## 0.4.16-next.0
 
 ### Patch Changes

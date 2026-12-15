@@ -8,6 +8,7 @@ import { CatalogService } from '@backstage/plugin-catalog-node';
 import { Config } from '@backstage/config';
 import { createPullRequest } from 'octokit-plugin-create-pull-request';
 import { GithubCredentialsProvider } from '@backstage/integration';
+import { LoggerService } from '@backstage/backend-plugin-api';
 import { Octokit } from 'octokit';
 import { OctokitOptions } from '@octokit/core/dist-types/types';
 import { ScmIntegrationRegistry } from '@backstage/integration';
@@ -18,16 +19,20 @@ import { TemplateAction } from '@backstage/plugin-scaffolder-node';
 export function createGithubActionsDispatchAction(options: {
   integrations: ScmIntegrations;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
     workflowId: string;
     branchOrTagName: string;
     workflowInputs?: Record<string, string> | undefined;
+    returnWorkflowRunDetails?: boolean | undefined;
     token?: string | undefined;
   },
   {
-    [x: string]: any;
+    workflowRunId?: number | undefined;
+    workflowRunUrl?: string | undefined;
+    workflowRunHtmlUrl?: string | undefined;
   },
   'v2'
 >;
@@ -36,6 +41,7 @@ export function createGithubActionsDispatchAction(options: {
 export function createGithubAutolinksAction(options: {
   integrations: ScmIntegrations;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -53,6 +59,7 @@ export function createGithubAutolinksAction(options: {
 // @public
 export function createGithubBranchProtectionAction(options: {
   integrations: ScmIntegrationRegistry;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -63,15 +70,15 @@ export function createGithubBranchProtectionAction(options: {
     dismissStaleReviews?: boolean | undefined;
     bypassPullRequestAllowances?:
       | {
+          users?: string[] | undefined;
           apps?: string[] | undefined;
           teams?: string[] | undefined;
-          users?: string[] | undefined;
         }
       | undefined;
     restrictions?:
       | {
-          teams: string[];
           users: string[];
+          teams: string[];
           apps?: string[] | undefined;
         }
       | undefined;
@@ -93,6 +100,7 @@ export function createGithubBranchProtectionAction(options: {
 // @public
 export function createGithubDeployKeyAction(options: {
   integrations: ScmIntegrationRegistry;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -112,6 +120,7 @@ export function createGithubDeployKeyAction(options: {
 export function createGithubEnvironmentAction(options: {
   integrations: ScmIntegrationRegistry;
   catalog: CatalogService;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -141,6 +150,7 @@ export function createGithubEnvironmentAction(options: {
 export function createGithubIssuesCreateAction(options: {
   integrations: ScmIntegrationRegistry;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -162,6 +172,7 @@ export function createGithubIssuesCreateAction(options: {
 export function createGithubIssuesLabelAction(options: {
   integrations: ScmIntegrationRegistry;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -179,6 +190,7 @@ export function createGithubIssuesLabelAction(options: {
 export function createGithubPagesEnableAction(options: {
   integrations: ScmIntegrationRegistry;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -218,50 +230,24 @@ export interface CreateGithubPullRequestActionOptions {
   config?: Config;
   githubCredentialsProvider?: GithubCredentialsProvider;
   integrations: ScmIntegrationRegistry;
+  requireScmUserCredentials?: boolean;
 }
 
 // @public
 export function createGithubRepoCreateAction(options: {
   integrations: ScmIntegrationRegistry;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
-    description?: string | undefined;
-    homepage?: string | undefined;
     access?: string | undefined;
-    requireCodeOwnerReviews?: boolean | undefined;
-    bypassPullRequestAllowances?:
-      | {
-          apps?: string[] | undefined;
-          teams?: string[] | undefined;
-          users?: string[] | undefined;
-        }
-      | undefined;
-    requiredApprovingReviewCount?: number | undefined;
-    restrictions?:
-      | {
-          teams: string[];
-          users: string[];
-          apps?: string[] | undefined;
-        }
-      | undefined;
-    requiredStatusCheckContexts?: string[] | undefined;
-    requireBranchesToBeUpToDate?: boolean | undefined;
-    requiredConversationResolution?: boolean | undefined;
-    repoVisibility?: 'internal' | 'private' | 'public' | undefined;
-    deleteBranchOnMerge?: boolean | undefined;
-    allowMergeCommit?: boolean | undefined;
-    allowSquashMerge?: boolean | undefined;
-    squashMergeCommitTitle?: 'PR_TITLE' | 'COMMIT_OR_PR_TITLE' | undefined;
-    squashMergeCommitMessage?:
-      | 'PR_BODY'
-      | 'COMMIT_MESSAGES'
-      | 'BLANK'
-      | undefined;
-    allowRebaseMerge?: boolean | undefined;
     allowAutoMerge?: boolean | undefined;
+    allowMergeCommit?: boolean | undefined;
+    allowRebaseMerge?: boolean | undefined;
+    allowSquashMerge?: boolean | undefined;
     allowUpdateBranch?: boolean | undefined;
+    autoInit?: boolean | undefined;
     collaborators?:
       | (
           | {
@@ -274,24 +260,32 @@ export function createGithubRepoCreateAction(options: {
             }
         )[]
       | undefined;
+    customProperties?: Record<string, string | string[]> | undefined;
+    deleteBranchOnMerge?: boolean | undefined;
+    description?: string | undefined;
+    hasIssues?: boolean | undefined;
     hasProjects?: boolean | undefined;
     hasWiki?: boolean | undefined;
-    hasIssues?: boolean | undefined;
-    token?: string | undefined;
-    topics?: string[] | undefined;
-    repoVariables?: Record<string, string> | undefined;
-    secrets?: Record<string, string> | undefined;
+    homepage?: string | undefined;
     oidcCustomization?:
       | {
           useDefault: boolean;
           includeClaimKeys?: string[] | undefined;
         }
       | undefined;
-    requiredCommitSigning?: boolean | undefined;
-    requiredLinearHistory?: boolean | undefined;
-    customProperties?: Record<string, string | string[]> | undefined;
+    repoVariables?: Record<string, string> | undefined;
+    repoVisibility?: 'internal' | 'private' | 'public' | undefined;
+    secrets?: Record<string, string> | undefined;
+    squashMergeCommitMessage?:
+      | 'PR_BODY'
+      | 'COMMIT_MESSAGES'
+      | 'BLANK'
+      | undefined;
+    squashMergeCommitTitle?: 'PR_TITLE' | 'COMMIT_OR_PR_TITLE' | undefined;
     subscribe?: boolean | undefined;
-    autoInit?: boolean | undefined;
+    token?: string | undefined;
+    topics?: string[] | undefined;
+    workflowAccess?: 'none' | 'organization' | 'user' | undefined;
   },
   {
     remoteUrl: string;
@@ -305,6 +299,7 @@ export function createGithubRepoPushAction(options: {
   integrations: ScmIntegrationRegistry;
   config: Config;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -313,16 +308,16 @@ export function createGithubRepoPushAction(options: {
     requiredStatusCheckContexts?: string[] | undefined;
     bypassPullRequestAllowances?:
       | {
+          users?: string[] | undefined;
           apps?: string[] | undefined;
           teams?: string[] | undefined;
-          users?: string[] | undefined;
         }
       | undefined;
     requiredApprovingReviewCount?: number | undefined;
     restrictions?:
       | {
-          teams: string[];
           users: string[];
+          teams: string[];
           apps?: string[] | undefined;
         }
       | undefined;
@@ -349,10 +344,53 @@ export function createGithubRepoPushAction(options: {
 >;
 
 // @public
+export function createGithubRepoRulesetsCreateAction(options: {
+  integrations: ScmIntegrationRegistry;
+  githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
+}): TemplateAction<
+  {
+    repoUrl: string;
+    name: string;
+    target: 'tag' | 'branch';
+    enforcement: 'active' | 'disabled' | 'evaluate';
+    conditions?:
+      | {
+          ref_name?:
+            | {
+                include?: string[] | undefined;
+                exclude?: string[] | undefined;
+              }
+            | undefined;
+        }
+      | undefined;
+    rules?:
+      | {
+          type: string;
+          parameters?: Record<string, any> | undefined;
+        }[]
+      | undefined;
+    bypassActors?:
+      | {
+          actor_type: string;
+          bypass_mode?: 'always' | 'pull_request' | 'exempt' | undefined;
+          actor_id?: number | null | undefined;
+        }[]
+      | undefined;
+    token?: string | undefined;
+  },
+  {
+    id: number;
+  },
+  'v2'
+>;
+
+// @public
 export function createGithubWebhookAction(options: {
   integrations: ScmIntegrationRegistry;
   defaultWebhookSecret?: string;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -375,6 +413,7 @@ export function createPublishGithubAction(options: {
   integrations: ScmIntegrationRegistry;
   config: Config;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }): TemplateAction<
   {
     repoUrl: string;
@@ -383,16 +422,16 @@ export function createPublishGithubAction(options: {
     access?: string | undefined;
     bypassPullRequestAllowances?:
       | {
+          users?: string[] | undefined;
           apps?: string[] | undefined;
           teams?: string[] | undefined;
-          users?: string[] | undefined;
         }
       | undefined;
     requiredApprovingReviewCount?: number | undefined;
     restrictions?:
       | {
-          teams: string[];
           users: string[];
+          teams: string[];
           apps?: string[] | undefined;
         }
       | undefined;
@@ -495,9 +534,17 @@ export const createPublishGithubPullRequestAction: (
 >;
 
 // @public
+export function getOctokitClient(
+  octokitOptions: OctokitOptions,
+  logger: LoggerService,
+  retryOptions?: RetryOptions,
+): Octokit;
+
+// @public
 export function getOctokitOptions(options: {
   integrations: ScmIntegrationRegistry;
   credentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
   token?: string;
   host: string;
   owner?: string;
@@ -508,6 +555,7 @@ export function getOctokitOptions(options: {
 export function getOctokitOptions(options: {
   integrations: ScmIntegrationRegistry;
   credentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
   token?: string;
   repoUrl: string;
 }): Promise<OctokitOptions>;
@@ -515,4 +563,10 @@ export function getOctokitOptions(options: {
 // @public
 const githubModule: BackendFeature;
 export default githubModule;
+
+// @public
+export type RetryOptions = {
+  retries?: number;
+  retryAfter?: number;
+};
 ```

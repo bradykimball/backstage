@@ -3,31 +3,51 @@ on:
   repository_dispatch:
     types: [release-published]
 
+permissions:
+  contents: read
+
 jobs:
   create-new-version:
     runs-on: ubuntu-latest
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Validate release version
+        id: release
+        uses: actions/github-script@v9
+        env:
+          RELEASE_VERSION: ${{ github.event.client_payload.version }}
         with:
-          # 'v' prefix is added here for the tag, we keep it out of the manifest logic
-          ref: v${{ github.event.client_payload.version }}
+          script: |
+            const version = process.env.RELEASE_VERSION;
+            // Numeric prerelease identifiers must not contain leading zeroes.
+            const validVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*)|(?:\d*[A-Za-z-][0-9A-Za-z-]*))(?:\.(?:(?:0|[1-9]\d*)|(?:\d*[A-Za-z-][0-9A-Za-z-]*)))*)?$/.test(version);
+            if (!validVersion) {
+              core.setFailed('Invalid release version');
+              return;
+            }
+            core.setOutput('version', version);
 
-      - name: Use Node.js 20.x
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
-          node-version: 20.x
+          persist-credentials: false
+          # 'v' prefix is added here for the tag, we keep it out of the manifest logic
+          ref: v${{ steps.release.outputs.version }}
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.1
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       - name: yarn install
-        uses: backstage/actions/yarn-install@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+        uses: backstage/actions/yarn-install@v0.7.13
         with:
-          cache-prefix: ${{ runner.os }}-v20.x
+          cache-prefix: ${{ runner.os }}-v24.x
 
       - name: Build yarn plugin
         working-directory: packages/yarn-plugin
@@ -35,7 +55,7 @@ jobs:
 
       # Checkout backstage/versions into /backstage/versions, which is where store the output
       - name: Checkout versions
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           repository: backstage/versions
           path: versions
@@ -48,30 +68,36 @@ jobs:
 
       - name: Create release
         # This grabs the scripts from master in order to support backfills
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           mkdir -p scripts
           wget -O scripts/assemble-manifest.js https://raw.githubusercontent.com/backstage/backstage/master/scripts/assemble-manifest.js
-          node scripts/assemble-manifest.js ${{ github.event.client_payload.version }}
+          node scripts/assemble-manifest.js "$RELEASE_VERSION"
 
       # Copies the build output of the yarn-plugin package to the appropriate
       # directory, allowing the plugin to be installed with a command like
       # `yarn plugin import https://versions.backstage.io/v1/tags/main/yarn-plugin`
       - name: Add yarn plugin to release
         working-directory: packages/yarn-plugin
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: >-
           cp
           bundles/@yarnpkg/plugin-backstage.js
-          ../../versions/v1/releases/${{ github.event.client_payload.version }}/yarn-plugin
+          "../../versions/v1/releases/${RELEASE_VERSION}/yarn-plugin"
 
       - name: Commit to versions repo
         working-directory: versions
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           git add .
-          git commit -am "${{ github.event.client_payload.version }}"
+          git commit -am "$RELEASE_VERSION"
           git push
 
       - name: Dispatch update-helper update
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GH_SERVICE_ACCOUNT_TOKEN }}
           # TODO(Rugvip): Remove the create-app dispatch once we've been on the release version for a while
@@ -81,9 +107,5 @@ jobs:
               owner: 'backstage',
               repo: 'upgrade-helper-diff',
               workflow_id: 'release.yml',
-              ref: 'master',
-              inputs: {
-                version: require('./packages/create-app/package.json').version,
-                releaseVersion: require('./package.json').version
-              },
+              ref: 'master'
             });

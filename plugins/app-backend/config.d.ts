@@ -42,5 +42,35 @@ export interface Config {
      * If you disable this, it is recommended to set a `staticFallbackHandler` instead.
      */
     disableStaticFallbackCache?: boolean;
+
+    /**
+     * Disables the public entry point used for unauthenticated sign-in pages.
+     * When the app is bundled with an `index-public-experimental` entry point,
+     * the app backend will automatically serve it to unauthenticated users.
+     * Set this to `true` to skip that behavior and always serve the main
+     * entry point instead.
+     */
+    disablePublicEntryPoint?: boolean;
+
+    /**
+     * Restricts frontend-visible configuration injected into the unauthenticated
+     * public entry point. If omitted, all frontend-visible configuration is included.
+     * Does not affect configuration served to authenticated users or apps without
+     * an enabled public entry point. Do not combine with disableConfigInjection.
+     */
+    publicConfig?: {
+      /**
+       * Config key paths to include. Omitted or empty means no keys are allowed.
+       * Extension configuration is controlled exclusively by allowedExtensions,
+       * even when this list includes app or app.extensions.
+       */
+      allowedConfig?: string[];
+
+      /**
+       * Exact extension IDs whose app.extensions entries are included.
+       * Omitted or empty means no extension configuration is included.
+       */
+      allowedExtensions?: string[];
+    };
   };
 }

@@ -19,6 +19,7 @@ import { createExtension } from './createExtension';
 import { createExtensionDataRef } from './createExtensionDataRef';
 import { createExtensionInput } from './createExtensionInput';
 import { PortableSchema } from '../schema';
+import { z } from 'zod/v4';
 
 const stringDataRef = createExtensionDataRef<string>().with({ id: 'string' });
 const numberDataRef = createExtensionDataRef<number>().with({ id: 'number' });
@@ -202,18 +203,181 @@ describe('createExtension', () => {
     });
   });
 
-  it('should create an extension with multiple attachment points', () => {
+  // Tests for backward compatibility - runtime still supports multiple attachment points
+  // but the TypeScript types no longer allow them
+  it('should create an extension with multiple attachment points (backward compat)', () => {
     const extension = createExtension({
       attachTo: [
         { id: 'root', input: 'default' },
         { id: 'other', input: 'default' },
-      ],
+      ] as any,
       output: [stringDataRef, numberDataRef.optional()],
       factory: () => [stringDataRef('bar')],
     });
     expect(String(extension)).toBe(
       'ExtensionDefinition{attachTo=root@default+other@default}',
     );
+  });
+
+  it('should create an extension with relative attachment points (backward compat)', () => {
+    const extension = createExtension({
+      attachTo: [
+        { relative: {}, input: 'tabs' },
+        { relative: { kind: 'page' }, input: 'tabs' },
+        { relative: { name: 'index' }, input: 'tabs' },
+        { relative: { kind: 'page', name: 'index' }, input: 'tabs' },
+      ] as any,
+      output: [stringDataRef],
+      factory: () => [stringDataRef('bar')],
+    });
+    expect(String(extension)).toBe(
+      'ExtensionDefinition{attachTo=<plugin>@tabs+page:<plugin>@tabs+<plugin>/index@tabs+page:<plugin>/index@tabs}',
+    );
+  });
+
+  it('should create an extension with relative attachment points by reference (backward compat)', () => {
+    const baseOpts = {
+      attachTo: { id: 'root', input: 'children' },
+      inputs: {
+        tabs: createExtensionInput([stringDataRef]),
+      },
+      output: [],
+      factory: () => [],
+    };
+    const parent1 = createExtension({
+      ...baseOpts,
+    });
+    const parent2 = createExtension({
+      ...baseOpts,
+      kind: 'page',
+    });
+    const parent3 = createExtension({
+      ...baseOpts,
+      name: 'index',
+    });
+    const parent4 = createExtension({
+      ...baseOpts,
+      inputs: {},
+      kind: 'page',
+      name: 'index',
+    }).override({
+      inputs: {
+        otherTabs: createExtensionInput([stringDataRef]),
+      },
+      factory: () => [],
+    });
+    const extension = createExtension({
+      attachTo: [
+        parent1.inputs.tabs,
+        parent2.inputs.tabs,
+        parent3.inputs.tabs,
+        parent4.inputs.otherTabs,
+      ] as any,
+      output: [stringDataRef],
+      factory: () => [stringDataRef('bar')],
+    });
+    expect(String(extension)).toBe(
+      'ExtensionDefinition{attachTo=<plugin>@tabs+page:<plugin>@tabs+<plugin>/index@tabs+page:<plugin>/index@otherTabs}',
+    );
+    const overrideExtension = extension.override({
+      attachTo: [
+        parent2.inputs.tabs,
+        parent3.inputs.tabs,
+        parent4.inputs.otherTabs,
+      ] as any,
+    });
+    expect(String(overrideExtension)).toBe(
+      'ExtensionDefinition{attachTo=page:<plugin>@tabs+<plugin>/index@tabs+page:<plugin>/index@otherTabs}',
+    );
+  });
+
+  it('should provide type safe attachments by reference', () => {
+    const parent = createExtension({
+      attachTo: { id: 'root', input: 'children' },
+      inputs: {
+        string: createExtensionInput([stringDataRef]),
+        stringOpt: createExtensionInput([stringDataRef.optional()]),
+        number: createExtensionInput([numberDataRef]),
+        numberOpt: createExtensionInput([numberDataRef.optional()]),
+        both: createExtensionInput([stringDataRef, numberDataRef]),
+        bothOptString: createExtensionInput([
+          stringDataRef.optional(),
+          numberDataRef,
+        ]),
+        bothOptNumber: createExtensionInput([
+          stringDataRef,
+          numberDataRef.optional(),
+        ]),
+        bothOpt: createExtensionInput([
+          stringDataRef.optional(),
+          numberDataRef.optional(),
+        ]),
+      },
+      output: [],
+      factory: () => [],
+    });
+    const strOutExt = createExtension({
+      attachTo: parent.inputs.string,
+      output: [stringDataRef],
+      factory: () => [stringDataRef('str')],
+    });
+    strOutExt.override({
+      attachTo: parent.inputs.string,
+    });
+    strOutExt.override({
+      attachTo: parent.inputs.stringOpt,
+    });
+    strOutExt.override({
+      // @ts-expect-error
+      attachTo: parent.inputs.number,
+    });
+    strOutExt.override({
+      attachTo: parent.inputs.numberOpt,
+    });
+    strOutExt.override({
+      // @ts-expect-error
+      attachTo: parent.inputs.both,
+    });
+    strOutExt.override({
+      attachTo: parent.inputs.bothOptNumber,
+    });
+    strOutExt.override({
+      // @ts-expect-error
+      attachTo: parent.inputs.bothOptString,
+    });
+    strOutExt.override({
+      attachTo: parent.inputs.bothOpt,
+    });
+    const numberOutExt = createExtension({
+      // @ts-expect-error
+      attachTo: parent.inputs.string,
+      output: [numberDataRef],
+      factory: () => [numberDataRef(1)],
+    });
+    numberOutExt.override({
+      // @ts-expect-error
+      attachTo: parent.inputs.string,
+    });
+    numberOutExt.override({
+      attachTo: parent.inputs.number,
+    });
+    const bothOutExt = createExtension({
+      attachTo: parent.inputs.both,
+      output: [numberDataRef, stringDataRef],
+      factory: () => [numberDataRef(1), stringDataRef('str')],
+    });
+    // TODO(Rugvip): Potentially encapsulate the parent input type in the extension, until then we can't verify this
+    bothOutExt.override({
+      output: [numberDataRef.optional(), stringDataRef],
+      factory: () => [stringDataRef('str')],
+    });
+    bothOutExt.override({
+      // @ts-expect-error
+      attachTo: parent.inputs.both,
+      output: [numberDataRef.optional(), stringDataRef],
+      factory: () => [stringDataRef('str')],
+    });
+    expect('types').not.toBe('broken');
   });
 
   it('should create an extension with input', () => {
@@ -270,12 +434,10 @@ describe('createExtension', () => {
   it('should create an extension with config', () => {
     const extension = createExtension({
       attachTo: { id: 'root', input: 'default' },
-      config: {
-        schema: {
-          foo: z => z.string(),
-          bar: z => z.string().default('bar'),
-          baz: z => z.string().optional(),
-        },
+      configSchema: {
+        foo: z.string(),
+        bar: z.string().default('bar'),
+        baz: z.string().optional(),
       },
       output: [stringDataRef],
       factory({ config }) {
@@ -333,7 +495,40 @@ describe('createExtension', () => {
     expect(() => {
       // @ts-expect-error
       return extension.configSchema?.parse({});
-    }).toThrow("Missing required value at 'foo'");
+    }).toThrow("Invalid input: expected string, received undefined at 'foo'");
+  });
+
+  it('should reject legacy config schemas during creation and override', () => {
+    const migrationError =
+      'The `config.schema` option is no longer supported. Migrate to the ' +
+      'top-level `configSchema` option with Standard Schema values.';
+    const options = {
+      attachTo: { id: 'root', input: 'default' },
+      output: [stringDataRef],
+      factory: () => [stringDataRef('value')],
+    };
+
+    expect(() =>
+      (createExtension as any)({
+        ...options,
+        config: {
+          schema: {
+            value: (zImpl: typeof z) => zImpl.string(),
+          },
+        },
+      }),
+    ).toThrow(migrationError);
+
+    const extension = createExtension(options);
+    expect(() =>
+      (extension.override as any)({
+        config: {
+          schema: {
+            value: (zImpl: typeof z) => zImpl.string(),
+          },
+        },
+      }),
+    ).toThrow(migrationError);
   });
 
   it('should support new form of outputs', () => {
@@ -531,10 +726,8 @@ describe('createExtension', () => {
       const testExtension = createExtension({
         attachTo: { id: 'root', input: 'blob' },
         output: [stringDataRef],
-        config: {
-          schema: {
-            foo: z => z.string().optional(),
-          },
+        configSchema: {
+          foo: z.string().optional(),
         },
         factory() {
           return [stringDataRef('default')];
@@ -542,10 +735,8 @@ describe('createExtension', () => {
       });
 
       testExtension.override({
-        config: {
-          schema: {
-            bar: z => z.string().optional(),
-          },
+        configSchema: {
+          bar: z.string().optional(),
         },
         factory(_, { config }) {
           return [stringDataRef(config.foo ?? config.bar ?? 'default')];
@@ -564,10 +755,8 @@ describe('createExtension', () => {
             singleton: true,
           }),
         },
-        config: {
-          schema: {
-            foo: z => z.string().optional(),
-          },
+        configSchema: {
+          foo: z.string().optional(),
         },
         factory({ inputs }) {
           return [stringDataRef(inputs.test.get(stringDataRef))];
@@ -598,10 +787,8 @@ describe('createExtension', () => {
       const testExtension = createExtension({
         attachTo: { id: 'root', input: 'blob' },
         output: [stringDataRef],
-        config: {
-          schema: {
-            foo: z => z.string().optional(),
-          },
+        configSchema: {
+          foo: z.string().optional(),
         },
         factory() {
           return [stringDataRef('default')];
@@ -629,10 +816,8 @@ describe('createExtension', () => {
         kind: 'thing',
         attachTo: { id: 'root', input: 'default' },
         output: [stringDataRef, numberDataRef],
-        config: {
-          schema: {
-            foo: z => z.string().default('boom'),
-          },
+        configSchema: {
+          foo: z.string().default('boom'),
         },
         factory({ config }) {
           return [stringDataRef(config.foo), numberDataRef(42)];
@@ -659,10 +844,8 @@ describe('createExtension', () => {
         kind: 'thing',
         attachTo: { id: 'root', input: 'default' },
         output: [stringDataRef],
-        config: {
-          schema: {
-            foo: z => z.string().default('boom'),
-          },
+        configSchema: {
+          foo: z.string().default('boom'),
         },
         factory({ config }) {
           return [stringDataRef(config.foo)];
@@ -670,10 +853,8 @@ describe('createExtension', () => {
       });
 
       const overridden = testExtension.override({
-        config: {
-          schema: {
-            bar: z => z.string().default('hello'),
-          },
+        configSchema: {
+          bar: z.string().default('hello'),
         },
         factory(originalFactory, { config }) {
           const response = originalFactory();
@@ -1077,9 +1258,10 @@ describe('createExtension', () => {
           .add(multi1Ext)
           .add(multi2Ext)
           .get(outputRef),
-      ).toThrowErrorMatchingInlineSnapshot(
-        `"Failed to resolve the extension tree: Failed to instantiate extension 'subject', override data provided for input 'multi' must match the length of the original inputs"`,
-      );
+      ).toThrowErrorMatchingInlineSnapshot(`
+        "Failed to resolve the extension tree: Failed to instantiate extension 'subject', override data provided for input 'multi' must match the length of the original inputs
+        If an error is expected, allow it with the isExpectedError option, for example: error => error.code === 'EXTENSION_FACTORY_ERROR'"
+      `);
 
       // Mix forward and data override
       expect(() =>
@@ -1100,9 +1282,10 @@ describe('createExtension', () => {
           .add(multi1Ext)
           .add(multi2Ext)
           .get(outputRef),
-      ).toThrowErrorMatchingInlineSnapshot(
-        `"Failed to resolve the extension tree: Failed to instantiate extension 'subject', override data for input 'multi' may not mix forwarded inputs with data overrides"`,
-      );
+      ).toThrowErrorMatchingInlineSnapshot(`
+        "Failed to resolve the extension tree: Failed to instantiate extension 'subject', override data for input 'multi' may not mix forwarded inputs with data overrides
+        If an error is expected, allow it with the isExpectedError option, for example: error => error.code === 'EXTENSION_FACTORY_ERROR'"
+      `);
 
       // Required input not provided
       expect(() =>
@@ -1123,9 +1306,10 @@ describe('createExtension', () => {
           .add(multi1Ext)
           .add(multi2Ext)
           .get(outputRef),
-      ).toThrowErrorMatchingInlineSnapshot(
-        `"Failed to resolve the extension tree: Failed to instantiate extension 'subject', missing required extension data value(s) 'test1'"`,
-      );
+      ).toThrowErrorMatchingInlineSnapshot(`
+        "Failed to resolve the extension tree: Failed to instantiate extension 'subject', missing required extension data value(s) 'test1'
+        If an error is expected, allow it with the isExpectedError option, for example: error => error.code === 'EXTENSION_FACTORY_ERROR'"
+      `);
 
       // Wrong value provided
       expect(() =>
@@ -1152,9 +1336,32 @@ describe('createExtension', () => {
           .add(multi1Ext)
           .add(multi2Ext)
           .get(outputRef),
-      ).toThrowErrorMatchingInlineSnapshot(
-        `"Failed to resolve the extension tree: Failed to instantiate extension 'subject', extension data 'test2' was provided but not declared"`,
-      );
+      ).toThrowErrorMatchingInlineSnapshot(`
+        "Failed to resolve the extension tree: Failed to instantiate extension 'subject', extension data 'test2' was provided but not declared
+        If an error is expected, allow it with the isExpectedError option, for example: error => error.code === 'EXTENSION_FACTORY_ERROR'"
+      `);
     });
+  });
+
+  it('should old inputs without context support', () => {
+    const legacyInput = createExtensionInput([numberDataRef]);
+
+    // old API without context
+    delete (legacyInput as any).context;
+    delete (legacyInput as any).withContext;
+
+    const extension = createExtension({
+      attachTo: { id: 'root', input: 'default' },
+      output: [stringDataRef],
+      inputs: {
+        foo: legacyInput,
+      },
+      factory({ inputs }) {
+        unused(inputs.foo);
+        return [stringDataRef('output')];
+      },
+    });
+
+    expect(extension.inputs.foo).toBe(legacyInput);
   });
 });

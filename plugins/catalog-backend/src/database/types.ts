@@ -21,7 +21,7 @@ import {
   EntityRelationSpec,
   DeferredEntity,
 } from '@backstage/plugin-catalog-node';
-import { DbRelationsRow } from './tables';
+import { SyncRelationsResult } from './operations/relations/syncRelations';
 import { RefreshKeyData } from '../processing/types';
 import { Knex } from 'knex';
 
@@ -31,9 +31,6 @@ import { Knex } from 'knex';
 export type Transaction = {
   rollback(): Promise<unknown>;
 };
-
-export type AddUnprocessedEntitiesResult = {};
-
 export type UpdateProcessedEntityOptions = {
   id: string;
   processedEntity: Entity;
@@ -71,7 +68,13 @@ export type GetProcessableEntitiesResult = {
   items: RefreshStateItem[];
 };
 
-export type ReplaceUnprocessedEntitiesOptions =
+export type PreparedDeferredEntity = {
+  deferred: DeferredEntity;
+  entityRef: string;
+  hash: string;
+};
+
+export type PrepareUnprocessedEntitiesOptions =
   | {
       sourceKey: string;
       items: DeferredEntity[];
@@ -80,7 +83,22 @@ export type ReplaceUnprocessedEntitiesOptions =
   | {
       sourceKey: string;
       added: DeferredEntity[];
+      removed: (DeferredEntity | { entityRef: string; locationKey?: string })[];
+      type: 'delta';
+    };
+
+export type ReplaceUnprocessedEntitiesOptions =
+  | {
+      sourceKey: string;
+      items: DeferredEntity[];
+      preparedItems?: PreparedDeferredEntity[];
+      type: 'full';
+    }
+  | {
+      sourceKey: string;
+      added: DeferredEntity[];
       removed: { entityRef: string; locationKey?: string }[];
+      preparedItems?: PreparedDeferredEntity[];
       type: 'delta';
     };
 
@@ -128,7 +146,7 @@ export interface ProcessingDatabase {
   updateProcessedEntity(
     txOpaque: Transaction,
     options: UpdateProcessedEntityOptions,
-  ): Promise<{ previous: { relations: DbRelationsRow[] } }>;
+  ): Promise<{ relationsChange: SyncRelationsResult }>;
 
   /**
    * Updates the cache associated with an entity.
@@ -157,6 +175,13 @@ export interface ProcessingDatabase {
  */
 export interface ProviderDatabase {
   transaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T>;
+
+  /**
+   * Performs CPU-intensive mutation preparation before opening a transaction.
+   */
+  prepareUnprocessedEntities(
+    options: PrepareUnprocessedEntitiesOptions,
+  ): Promise<ReplaceUnprocessedEntitiesOptions>;
 
   /**
    * Add unprocessed entities to the front of the processing queue using a mutation.

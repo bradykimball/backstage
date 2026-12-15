@@ -24,7 +24,21 @@ import get from 'lodash/get';
 import { EntityRefPresentationSnapshot } from './EntityPresentationApi';
 
 /**
- * This returns the default representation of an entity.
+ * Returns the default representation of an entity.
+ *
+ * @remarks
+ *
+ * This is a synchronous helper that extracts a display name from an
+ * already-loaded entity or entity ref. It resolves `primaryTitle` as the
+ * first available value among `spec.profile.displayName`, `metadata.title`,
+ * and a shortened entity ref string.
+ *
+ * This function is primarily used as the internal fallback within the
+ * {@link EntityPresentationApi} when no custom implementation is registered.
+ * In React components, use the {@link useEntityPresentation} hook or the
+ * {@link EntityDisplayName} component. In non-React contexts, use
+ * {@link entityPresentationSnapshot} which respects custom presentation
+ * overrides and falls back to this function when no API is registered.
  *
  * @public
  * @param entityOrRef - Either an entity, or a ref to it.
@@ -138,28 +152,24 @@ function getShortRef(options: {
   name?: string;
   context?: { defaultKind?: string; defaultNamespace?: string };
 }): string {
-  const kind = options.kind?.toLocaleLowerCase('en-US') || 'unknown';
+  const kind = options.kind?.toLowerCase() || 'unknown';
   const namespace = options.namespace || DEFAULT_NAMESPACE;
   const name = options.name || 'unknown';
-  const defaultKindLower =
-    options.context?.defaultKind?.toLocaleLowerCase('en-US');
+  const defaultKindLower = options.context?.defaultKind?.toLowerCase();
   const defaultNamespaceLower =
-    options.context?.defaultNamespace?.toLocaleLowerCase('en-US');
+    options.context?.defaultNamespace?.toLowerCase();
 
   let result = name;
 
   if (
     (defaultNamespaceLower &&
-      namespace.toLocaleLowerCase('en-US') !== defaultNamespaceLower) ||
+      namespace.toLowerCase() !== defaultNamespaceLower) ||
     namespace !== DEFAULT_NAMESPACE
   ) {
     result = `${namespace}/${result}`;
   }
 
-  if (
-    defaultKindLower &&
-    kind.toLocaleLowerCase('en-US') !== defaultKindLower
-  ) {
+  if (defaultKindLower && kind.toLowerCase() !== defaultKindLower) {
     result = `${kind}:${result}`;
   }
 

@@ -17,12 +17,16 @@
 import { createServiceRef } from '@backstage/backend-plugin-api';
 
 /**
+ * Service for looking up plugin-scoped connections to external systems.
+ * Declare consumed connection types with `declareConnection` before requesting this service.
+ *
  * @alpha
  */
-export const instanceMetadataServiceRef = createServiceRef<
-  import('./InstanceMetadataService').InstanceMetadataService
+export const connectionsServiceRef = createServiceRef<
+  import('@backstage/connections').ConnectionsService
 >({
-  id: 'core.instanceMetadata',
+  id: 'alpha.core.connections',
+  scope: 'plugin',
 });
 
 /**
@@ -53,4 +57,28 @@ export const actionsRegistryServiceRef = createServiceRef<
   import('./ActionsRegistryService').ActionsRegistryService
 >({
   id: 'alpha.core.actionsRegistry',
+});
+
+/**
+ * Service for managing metrics.
+ *
+ * @alpha
+ */
+export const metricsServiceRef = createServiceRef<
+  import('./MetricsService').MetricsService
+>({
+  id: 'alpha.core.metrics',
+});
+
+/**
+ * Service for managing trace spans.
+ *
+ * See `TracingService` for the API surface.
+ *
+ * @alpha
+ */
+export const tracingServiceRef = createServiceRef<
+  import('./TracingService').TracingService
+>({
+  id: 'alpha.core.tracing',
 });

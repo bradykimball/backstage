@@ -14,7 +14,29 @@
  * limitations under the License.
  */
 
-export {
-  type AppLanguageApi,
-  appLanguageApiRef,
-} from '@backstage/core-plugin-api/alpha';
+import type { CoreApis } from './coreApis';
+import { createApiRef } from '../system';
+import { Observable } from '@backstage/types';
+
+// Retain documentation link targets in declarations.
+export type { CoreApis };
+
+/** @public */
+export type AppLanguageApi = {
+  getAvailableLanguages(): { languages: string[] };
+
+  setLanguage(language?: string): void;
+
+  getLanguage(): { language: string };
+
+  language$(): Observable<{ language: string }>;
+};
+
+/**
+ * @public
+ * @deprecated Use {@link CoreApis.appLanguage | coreApis.appLanguage} instead.
+ */
+export const appLanguageApiRef = createApiRef<AppLanguageApi>().with({
+  id: 'core.applanguage',
+  pluginId: 'app',
+});

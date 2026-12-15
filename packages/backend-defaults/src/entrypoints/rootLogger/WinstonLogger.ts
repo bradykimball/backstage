@@ -64,7 +64,7 @@ export class WinstonLogger implements RootLoggerService {
 
     const defaultFormatter =
       process.env.NODE_ENV === 'production'
-        ? format.json()
+        ? format.combine(format.timestamp(), format.json())
         : WinstonLogger.colorFormat();
 
     let logger = createLogger({
@@ -102,7 +102,9 @@ export class WinstonLogger implements RootLoggerService {
           return obj;
         }
 
-        obj[MESSAGE] = obj[MESSAGE]?.replace?.(redactionPattern, '***');
+        if (typeof obj[MESSAGE] === 'string') {
+          obj[MESSAGE] = obj[MESSAGE].replace(redactionPattern, '***');
+        }
 
         return obj;
       })(),
@@ -113,7 +115,7 @@ export class WinstonLogger implements RootLoggerService {
           if (redactionToTrim === null || redactionToTrim === undefined) {
             continue;
           }
-          // Trimming the string ensures that we don't accdentally get extra
+          // Trimming the string ensures that we don't accidentally get extra
           // newlines or other whitespace interfering with the redaction; this
           // can happen for example when using string literals in yaml
           const redaction = redactionToTrim.trim();
@@ -157,8 +159,11 @@ export class WinstonLogger implements RootLoggerService {
       format.printf((info: TransformableInfo) => {
         const { timestamp, level, message, plugin, service, ...fields } = info;
         const prefix = plugin || service;
-        const timestampColor = colorizer.colorize('timestamp', timestamp);
-        const prefixColor = colorizer.colorize('prefix', prefix);
+        const timestampColor = colorizer.colorize(
+          'timestamp',
+          String(timestamp),
+        );
+        const prefixColor = colorizer.colorize('prefix', String(prefix));
 
         const extraFields = Object.entries(fields)
           .map(([key, value]) => {

@@ -13,13 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import fs from 'fs';
+import fs from 'node:fs';
 import { Package } from '@manypkg/get-packages';
 import {
   BackstagePackageJson as BackstagePackageJsonActual,
   PackageRole,
 } from '@backstage/cli-node';
-import { promisify } from 'util';
+import { promisify } from 'node:util';
 
 export const readFile = promisify(fs.readFile);
 export const writeFile = promisify(fs.writeFile);
@@ -59,9 +59,6 @@ export const safeEntityName = (packageName: string): string => {
   return packageName
     .replace(/^[^\w\s]|[^a-z0-9]$/g, '')
     .replace(/[^A-Za-z0-9_\-.]+/g, '-')
-    .replace(
-      /([a-z])([A-Z])/g,
-      (_, a, b) => `${a}-${b.toLocaleLowerCase('en-US')}`,
-    )
-    .replace(/^(.)/, (_, a) => a.toLocaleLowerCase('en-US'));
+    .replace(/([a-z])([A-Z])/g, (_, a, b) => `${a}-${b.toLowerCase()}`)
+    .replace(/^(.)/, (_, a) => a.toLowerCase());
 };

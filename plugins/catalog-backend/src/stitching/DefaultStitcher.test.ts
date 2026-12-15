@@ -17,6 +17,7 @@
 import { TestDatabases, mockServices } from '@backstage/backend-test-utils';
 import { Entity } from '@backstage/catalog-model';
 import { applyDatabaseMigrations } from '../database/migrations';
+import { markForStitching } from '../database/operations/stitcher/markForStitching';
 import {
   DbFinalEntitiesRow,
   DbRefreshStateReferencesRow,
@@ -25,250 +26,351 @@ import {
   DbSearchRow,
 } from '../database/tables';
 import { DefaultStitcher } from './DefaultStitcher';
+import { metricsServiceMock } from '@backstage/backend-test-utils/alpha';
 
 jest.setTimeout(60_000);
 
-describe('Stitcher', () => {
-  const databases = TestDatabases.create();
+const databases = TestDatabases.create();
+
+describe.each(databases.eachSupportedId())('Stitcher, %p', databaseId => {
   const logger = mockServices.logger.mock();
 
-  it.each(databases.eachSupportedId())(
-    'runs the happy path for %p',
-    async databaseId => {
+  if (databaseId.startsWith('POSTGRES')) {
+    it('promptly follows up a request made during a claimed stitch', async () => {
       const db = await databases.init(databaseId);
       await applyDatabaseMigrations(db);
-
+      const entityRef = 'k:ns/not-yet-ingested';
+      await markForStitching({ knex: db, entityRefs: [entityRef] });
+      const initial = await db('stitch_queue').first();
       const stitcher = new DefaultStitcher({
         knex: db,
         logger,
-        strategy: { mode: 'immediate' },
+        metrics: metricsServiceMock.mock(),
+        strategy: {
+          pollingInterval: { milliseconds: 50 },
+          stitchTimeout: { minutes: 1 },
+        },
       });
-      let entities: DbFinalEntitiesRow[];
-      let entity: Entity;
+      const blocker = await db.transaction();
+      let released = false;
+      try {
+        // Block the processed-entity read, but leave queue pickup and enqueue
+        // available. This creates a real, deterministic in-flight request.
+        await blocker.raw('lock table refresh_state in access exclusive mode');
+        await stitcher.start();
+        await waitForCondition(async () => {
+          const row = await db('stitch_queue').first();
+          return row.stitch_ticket !== initial.stitch_ticket;
+        }, 5_000);
+        const claimed = await db('stitch_queue').first();
+        await markForStitching({ knex: db, entityRefs: [entityRef] });
+        const requested = await db('stitch_queue').first();
+        expect(requested.stitch_ticket).not.toBe(claimed.stitch_ticket);
+        expect(requested.next_stitch_at).toEqual(claimed.next_stitch_at);
+        await blocker.commit();
+        released = true;
+        await waitForCondition(
+          async () => (await db('stitch_queue')).length === 0,
+          5_000,
+        );
+        await expect(db('final_entities')).resolves.toEqual([]);
+      } finally {
+        if (!released) {
+          await blocker.rollback();
+        }
+        await stitcher.stop();
+      }
+    });
+  }
 
-      await db<DbRefreshStateRow>('refresh_state').insert([
+  it('runs the happy path', async () => {
+    const db = await databases.init(databaseId);
+    await applyDatabaseMigrations(db);
+
+    const stitcher = new DefaultStitcher({
+      knex: db,
+      logger,
+      strategy: {
+        pollingInterval: { milliseconds: 50 },
+        stitchTimeout: { seconds: 10 },
+      },
+      metrics: metricsServiceMock.mock(),
+    });
+
+    await db<DbRefreshStateRow>('refresh_state').insert([
+      {
+        entity_id: 'my-id',
+        entity_ref: 'k:ns/n',
+        unprocessed_entity: JSON.stringify({}),
+        processed_entity: JSON.stringify({
+          apiVersion: 'a',
+          kind: 'k',
+          metadata: {
+            name: 'n',
+            namespace: 'ns',
+          },
+          spec: {
+            k: 'v',
+          },
+        }),
+        errors: '[]',
+        next_update_at: db.fn.now(),
+        last_discovery_at: db.fn.now(),
+      },
+    ]);
+    await db<DbRefreshStateReferencesRow>('refresh_state_references').insert([
+      { source_key: 'a', target_entity_ref: 'k:ns/n' },
+    ]);
+    await db<DbRelationsRow>('relations').insert([
+      {
+        originating_entity_id: 'my-id',
+        source_entity_ref: 'k:ns/n',
+        type: 'looksAt',
+        target_entity_ref: 'k:ns/other',
+      },
+      // handles and ignores duplicates
+      {
+        originating_entity_id: 'my-id',
+        source_entity_ref: 'k:ns/n',
+        type: 'looksAt',
+        target_entity_ref: 'k:ns/other',
+      },
+    ]);
+
+    await markForStitching({ knex: db, entityRefs: ['k:ns/n'] });
+    await stitcher.start();
+
+    // Wait for stitching to complete
+    await waitForCondition(async () => {
+      const entities = await db<DbFinalEntitiesRow>('final_entities');
+      const searchRows = await db<DbSearchRow>('search');
+      return (
+        entities.length === 1 &&
+        entities[0].final_entity !== null &&
+        searchRows.length > 0
+      );
+    });
+
+    await stitcher.stop();
+
+    let entities = await db<DbFinalEntitiesRow>('final_entities');
+
+    expect(entities.length).toBe(1);
+    let entity: Entity = JSON.parse(entities[0].final_entity!);
+    expect(entity).toEqual({
+      relations: [
+        {
+          type: 'looksAt',
+          targetRef: 'k:ns/other',
+        },
+      ],
+      apiVersion: 'a',
+      kind: 'k',
+      metadata: {
+        name: 'n',
+        namespace: 'ns',
+        etag: expect.any(String),
+        uid: 'my-id',
+      },
+      spec: {
+        k: 'v',
+      },
+    });
+
+    expect(entity.metadata.etag).toEqual(entities[0].hash);
+    const last_updated_at = entities[0].last_updated_at;
+    expect(last_updated_at).not.toBeNull();
+    const firstHash = entities[0].hash;
+
+    const search = await db<DbSearchRow>('search');
+    expect(search).toEqual(
+      expect.arrayContaining([
         {
           entity_id: 'my-id',
-          entity_ref: 'k:ns/n',
-          unprocessed_entity: JSON.stringify({}),
-          processed_entity: JSON.stringify({
-            apiVersion: 'a',
-            kind: 'k',
-            metadata: {
-              name: 'n',
-              namespace: 'ns',
-            },
-            spec: {
-              k: 'v',
-            },
-          }),
-          errors: '[]',
-          next_update_at: db.fn.now(),
-          last_discovery_at: db.fn.now(),
+          key: 'relations.looksat',
+          original_value: 'k:ns/other',
+          value: 'k:ns/other',
         },
-      ]);
-      await db<DbRefreshStateReferencesRow>('refresh_state_references').insert([
-        { source_key: 'a', target_entity_ref: 'k:ns/n' },
-      ]);
-      await db<DbRelationsRow>('relations').insert([
         {
-          originating_entity_id: 'my-id',
-          source_entity_ref: 'k:ns/n',
-          type: 'looksAt',
-          target_entity_ref: 'k:ns/other',
+          entity_id: 'my-id',
+          key: 'apiversion',
+          original_value: 'a',
+          value: 'a',
         },
-        // handles and ignores duplicates
         {
-          originating_entity_id: 'my-id',
-          source_entity_ref: 'k:ns/n',
-          type: 'looksAt',
-          target_entity_ref: 'k:ns/other',
+          entity_id: 'my-id',
+          key: 'kind',
+          original_value: 'k',
+          value: 'k',
         },
-      ]);
-
-      await stitcher.stitch({ entityRefs: ['k:ns/n'] });
-
-      entities = await db<DbFinalEntitiesRow>('final_entities');
-
-      expect(entities.length).toBe(1);
-      entity = JSON.parse(entities[0].final_entity!);
-      expect(entity).toEqual({
-        relations: [
-          {
-            type: 'looksAt',
-            targetRef: 'k:ns/other',
-          },
-        ],
-        apiVersion: 'a',
-        kind: 'k',
-        metadata: {
-          name: 'n',
-          namespace: 'ns',
-          etag: expect.any(String),
-          uid: 'my-id',
+        {
+          entity_id: 'my-id',
+          key: 'metadata.name',
+          original_value: 'n',
+          value: 'n',
         },
-        spec: {
-          k: 'v',
+        {
+          entity_id: 'my-id',
+          key: 'metadata.namespace',
+          original_value: 'ns',
+          value: 'ns',
         },
-      });
+        {
+          entity_id: 'my-id',
+          key: 'metadata.uid',
+          original_value: 'my-id',
+          value: 'my-id',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'spec.k',
+          original_value: 'v',
+          value: 'v',
+        },
+      ]),
+    );
 
-      expect(entity.metadata.etag).toEqual(entities[0].hash);
-      const last_updated_at = entities[0].last_updated_at;
-      expect(last_updated_at).not.toBeNull();
-      const firstHash = entities[0].hash;
+    // Re-stitch without any changes
+    await markForStitching({ knex: db, entityRefs: ['k:ns/n'] });
+    await stitcher.start();
 
-      const search = await db<DbSearchRow>('search');
-      expect(search).toEqual(
-        expect.arrayContaining([
-          {
-            entity_id: 'my-id',
-            key: 'relations.looksat',
-            original_value: 'k:ns/other',
-            value: 'k:ns/other',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'apiversion',
-            original_value: 'a',
-            value: 'a',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'kind',
-            original_value: 'k',
-            value: 'k',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'metadata.name',
-            original_value: 'n',
-            value: 'n',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'metadata.namespace',
-            original_value: 'ns',
-            value: 'ns',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'metadata.uid',
-            original_value: 'my-id',
-            value: 'my-id',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'spec.k',
-            original_value: 'v',
-            value: 'v',
-          },
-        ]),
+    await waitForCondition(async () => {
+      const queue = await db('stitch_queue').select('*');
+      return queue.length === 0;
+    });
+
+    await stitcher.stop();
+
+    entities = await db<DbFinalEntitiesRow>('final_entities');
+    expect(entities.length).toBe(1);
+    entity = JSON.parse(entities[0].final_entity!);
+    expect(entities[0].hash).toEqual(firstHash);
+    expect(entity.metadata.etag).toEqual(firstHash);
+
+    // Now add one more relation and re-stitch
+    await db<DbRelationsRow>('relations').insert([
+      {
+        originating_entity_id: 'my-id',
+        source_entity_ref: 'k:ns/n',
+        type: 'looksAt',
+        target_entity_ref: 'k:ns/third',
+      },
+    ]);
+
+    await markForStitching({ knex: db, entityRefs: ['k:ns/n'] });
+    await stitcher.start();
+
+    await waitForCondition(async () => {
+      const e = await db<DbFinalEntitiesRow>('final_entities');
+      if (e.length !== 1 || e[0].hash === firstHash) {
+        return false;
+      }
+      const s = await db<DbSearchRow>('search').where(
+        'original_value',
+        'k:ns/third',
       );
+      return s.length > 0;
+    });
 
-      // Re-stitch without any changes
-      await stitcher.stitch({ entityRefs: ['k:ns/n'] });
+    await stitcher.stop();
 
-      entities = await db<DbFinalEntitiesRow>('final_entities');
-      expect(entities.length).toBe(1);
-      entity = JSON.parse(entities[0].final_entity!);
-      expect(entities[0].hash).toEqual(firstHash);
-      expect(entity.metadata.etag).toEqual(firstHash);
+    entities = await db<DbFinalEntitiesRow>('final_entities');
 
-      // Now add one more relation and re-stitch
-      await db<DbRelationsRow>('relations').insert([
+    expect(entities.length).toBe(1);
+    entity = JSON.parse(entities[0].final_entity!);
+    expect(entity).toEqual({
+      relations: expect.arrayContaining([
         {
-          originating_entity_id: 'my-id',
-          source_entity_ref: 'k:ns/n',
           type: 'looksAt',
-          target_entity_ref: 'k:ns/third',
+          targetRef: 'k:ns/other',
         },
-      ]);
-
-      await stitcher.stitch({ entityRefs: ['k:ns/n'] });
-
-      entities = await db<DbFinalEntitiesRow>('final_entities');
-
-      expect(entities.length).toBe(1);
-      entity = JSON.parse(entities[0].final_entity!);
-      expect(entity).toEqual({
-        relations: expect.arrayContaining([
-          {
-            type: 'looksAt',
-            targetRef: 'k:ns/other',
-          },
-          {
-            type: 'looksAt',
-            targetRef: 'k:ns/third',
-          },
-        ]),
-        apiVersion: 'a',
-        kind: 'k',
-        metadata: {
-          name: 'n',
-          namespace: 'ns',
-          etag: expect.any(String),
-          uid: 'my-id',
+        {
+          type: 'looksAt',
+          targetRef: 'k:ns/third',
         },
-        spec: {
-          k: 'v',
+      ]),
+      apiVersion: 'a',
+      kind: 'k',
+      metadata: {
+        name: 'n',
+        namespace: 'ns',
+        etag: expect.any(String),
+        uid: 'my-id',
+      },
+      spec: {
+        k: 'v',
+      },
+    });
+
+    expect(entities[0].hash).not.toEqual(firstHash);
+    expect(entities[0].hash).toEqual(entity.metadata.etag);
+
+    expect(await db<DbSearchRow>('search')).toEqual(
+      expect.arrayContaining([
+        {
+          entity_id: 'my-id',
+          key: 'relations.looksat',
+          original_value: 'k:ns/other',
+          value: 'k:ns/other',
         },
-      });
-
-      expect(entities[0].hash).not.toEqual(firstHash);
-      expect(entities[0].hash).toEqual(entity.metadata.etag);
-
-      expect(await db<DbSearchRow>('search')).toEqual(
-        expect.arrayContaining([
-          {
-            entity_id: 'my-id',
-            key: 'relations.looksat',
-            original_value: 'k:ns/other',
-            value: 'k:ns/other',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'relations.looksat',
-            original_value: 'k:ns/third',
-            value: 'k:ns/third',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'apiversion',
-            original_value: 'a',
-            value: 'a',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'kind',
-            original_value: 'k',
-            value: 'k',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'metadata.name',
-            original_value: 'n',
-            value: 'n',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'metadata.namespace',
-            original_value: 'ns',
-            value: 'ns',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'metadata.uid',
-            original_value: 'my-id',
-            value: 'my-id',
-          },
-          {
-            entity_id: 'my-id',
-            key: 'spec.k',
-            original_value: 'v',
-            value: 'v',
-          },
-        ]),
-      );
-    },
-  );
+        {
+          entity_id: 'my-id',
+          key: 'relations.looksat',
+          original_value: 'k:ns/third',
+          value: 'k:ns/third',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'apiversion',
+          original_value: 'a',
+          value: 'a',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'kind',
+          original_value: 'k',
+          value: 'k',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'metadata.name',
+          original_value: 'n',
+          value: 'n',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'metadata.namespace',
+          original_value: 'ns',
+          value: 'ns',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'metadata.uid',
+          original_value: 'my-id',
+          value: 'my-id',
+        },
+        {
+          entity_id: 'my-id',
+          key: 'spec.k',
+          original_value: 'v',
+          value: 'v',
+        },
+      ]),
+    );
+  });
 });
+
+async function waitForCondition(
+  condition: () => Promise<boolean>,
+  timeoutMs = 10_000,
+  intervalMs = 50,
+) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await condition()) {
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, intervalMs));
+  }
+  throw new Error('Timed out waiting for condition');
+}

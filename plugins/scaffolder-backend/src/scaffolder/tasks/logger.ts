@@ -23,6 +23,7 @@ import Transport, { TransportStreamOptions } from 'winston-transport';
 import { Logger, format, createLogger, transports } from 'winston';
 import { LEVEL, MESSAGE, SPLAT } from 'triple-beam';
 import { TaskContext } from '@backstage/plugin-scaffolder-node';
+import type { ErrorLike } from '@backstage/errors';
 import _ from 'lodash';
 
 /**
@@ -84,9 +85,10 @@ export class BackstageLoggerTransport extends Transport {
         break;
       default:
         this.backstageLogger.info(String(message));
+        break;
     }
 
-    this.taskContext.emitLog(message, { stepId: this.stepId });
+    this.taskContext.emitLog(String(message), { stepId: this.stepId });
     callback();
   }
 }
@@ -94,6 +96,8 @@ export class BackstageLoggerTransport extends Transport {
 export class WinstonLogger implements RootLoggerService {
   #winston: Logger;
   #addRedactions?: (redactions: Iterable<string>) => void;
+  #redact?: (value: string) => string;
+  #redactError?: (error: unknown) => ErrorLike;
 
   /**
    * Creates a {@link WinstonLogger} instance.
@@ -111,7 +115,12 @@ export class WinstonLogger implements RootLoggerService {
       logger = logger.child(options.meta);
     }
 
-    return new WinstonLogger(logger, redacter.add);
+    return new WinstonLogger(
+      logger,
+      redacter.add,
+      redacter.redact,
+      redacter.redactError,
+    );
   }
 
   /**
@@ -120,10 +129,110 @@ export class WinstonLogger implements RootLoggerService {
   static redacter(): {
     format: Format;
     add: (redactions: Iterable<string>) => void;
+    redact: (value: string) => string;
+    redactError: (error: unknown) => ErrorLike;
   } {
     const redactionSet = new Set<string>();
 
     let redactionPattern: RegExp | undefined = undefined;
+
+    const redact = (value: string) => {
+      if (!redactionPattern) {
+        return value;
+      }
+
+      const ranges = Array.from(value.matchAll(redactionPattern), match => ({
+        start: match.index,
+        end: match.index + match[1].length,
+      }));
+      if (ranges.length === 0) {
+        return value;
+      }
+
+      const mergedRanges: { start: number; end: number }[] = [];
+      for (const range of ranges) {
+        const previous = mergedRanges.at(-1);
+        if (previous && range.start < previous.end) {
+          previous.end = Math.max(previous.end, range.end);
+        } else {
+          mergedRanges.push(range);
+        }
+      }
+
+      let result = '';
+      let cursor = 0;
+      for (const range of mergedRanges) {
+        result += `${value.slice(cursor, range.start)}***`;
+        cursor = range.end;
+      }
+      return result + value.slice(cursor);
+    };
+
+    const createSanitizedError = (
+      name = 'Error',
+      message = 'Task failed',
+      stack?: string,
+    ): ErrorLike => {
+      const sanitizedError = new Error(message) as ErrorLike;
+      sanitizedError.name = name;
+      if (stack !== undefined) {
+        sanitizedError.stack = stack;
+      }
+      return sanitizedError;
+    };
+
+    const createUnknownError = (value: unknown): ErrorLike => {
+      try {
+        return createSanitizedError(
+          'Error',
+          redact(`unknown error '${String(value)}'`),
+        );
+      } catch {
+        return createSanitizedError(
+          'Error',
+          `unknown error of type '${typeof value}'`,
+        );
+      }
+    };
+
+    const redactError = (error: unknown): ErrorLike => {
+      if (
+        (typeof error !== 'object' || error === null) &&
+        typeof error !== 'function'
+      ) {
+        return typeof error === 'string'
+          ? createSanitizedError('Error', redact(error))
+          : createUnknownError(error);
+      }
+
+      const errorLike = error as Partial<ErrorLike>;
+      let originalName: unknown;
+      let originalMessage: unknown;
+      let originalStack: unknown;
+
+      try {
+        originalName = errorLike.name;
+        originalMessage = errorLike.message;
+        originalStack = errorLike.stack;
+      } catch {
+        return createSanitizedError();
+      }
+
+      if (
+        typeof originalName !== 'string' ||
+        !originalName ||
+        typeof originalMessage !== 'string'
+      ) {
+        return createUnknownError(error);
+      }
+
+      const name = redact(originalName);
+      const message = redact(originalMessage);
+      const stack =
+        typeof originalStack === 'string' ? redact(originalStack) : undefined;
+
+      return createSanitizedError(name, message, stack);
+    };
 
     return {
       format: format((obj: TransformableInfo) => {
@@ -131,7 +240,9 @@ export class WinstonLogger implements RootLoggerService {
           return obj;
         }
 
-        obj[MESSAGE] = obj[MESSAGE]?.replace?.(redactionPattern, '***');
+        if (typeof obj[MESSAGE] === 'string') {
+          obj[MESSAGE] = redact(obj[MESSAGE]);
+        }
 
         return obj;
       })(),
@@ -142,7 +253,7 @@ export class WinstonLogger implements RootLoggerService {
           if (redactionToTrim === null || redactionToTrim === undefined) {
             continue;
           }
-          // Trimming the string ensures that we don't accdentally get extra
+          // Trimming the string ensures that we don't accidentally get extra
           // newlines or other whitespace interfering with the redaction; this
           // can happen for example when using string literals in yaml
           const redaction = redactionToTrim.trim();
@@ -159,11 +270,14 @@ export class WinstonLogger implements RootLoggerService {
         }
         if (added > 0) {
           const redactions = Array.from(redactionSet)
+            .sort((a, b) => b.length - a.length)
             .map(r => escapeRegExp(r))
             .join('|');
-          redactionPattern = new RegExp(`(${redactions})`, 'g');
+          redactionPattern = new RegExp(`(?=(${redactions}))`, 'g');
         }
       },
+      redact,
+      redactError,
     };
   }
 
@@ -189,10 +303,13 @@ export class WinstonLogger implements RootLoggerService {
         const level = info[LEVEL];
         const fields = info[SPLAT];
         const prefix = plugin || service;
-        const timestampColor = colorizer.colorize('timestamp', timestamp);
-        const prefixColor = colorizer.colorize('prefix', prefix);
+        const timestampColor = colorizer.colorize(
+          'timestamp',
+          String(timestamp),
+        );
+        const prefixColor = colorizer.colorize('prefix', String(prefix));
 
-        const extraFields = Object.entries(fields)
+        const extraFields = Object.entries(fields as any)
           .map(
             ([key, value]) =>
               `${colorizer.colorize('field', `${key}`)}=${value}`,
@@ -207,9 +324,13 @@ export class WinstonLogger implements RootLoggerService {
   private constructor(
     winston: Logger,
     addRedactions?: (redactions: Iterable<string>) => void,
+    redact?: (value: string) => string,
+    redactError?: (error: unknown) => ErrorLike,
   ) {
     this.#winston = winston;
     this.#addRedactions = addRedactions;
+    this.#redact = redact;
+    this.#redactError = redactError;
   }
 
   error(message: string, meta?: JsonObject): void {
@@ -229,10 +350,25 @@ export class WinstonLogger implements RootLoggerService {
   }
 
   child(meta: JsonObject): LoggerService {
-    return new WinstonLogger(this.#winston.child(meta));
+    return new WinstonLogger(
+      this.#winston.child(meta),
+      this.#addRedactions,
+      this.#redact,
+      this.#redactError,
+    );
   }
 
   addRedactions(redactions: Iterable<string>) {
     this.#addRedactions?.(redactions);
+  }
+
+  redact(value: string) {
+    return this.#redact?.(value) ?? value;
+  }
+
+  redactError(error: unknown): ErrorLike {
+    return (
+      this.#redactError?.(error) ?? (new Error('Task failed') as ErrorLike)
+    );
   }
 }

@@ -96,6 +96,7 @@ const useStyles = makeStyles(
       fontWeight: theme.typography.fontWeightBold,
     },
     markdownContent: {
+      wordBreak: 'break-word',
       '& p': {
         display: 'inline',
       },
@@ -137,7 +138,7 @@ export type WarningProps = {
 };
 
 const capitalize = (s: string) => {
-  return s.charAt(0).toLocaleUpperCase('en-US') + s.slice(1);
+  return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
 /**

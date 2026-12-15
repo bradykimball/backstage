@@ -33,6 +33,9 @@ export interface Config {
           signIn?: {
             resolvers: Array<
               | {
+                  /**
+                   * @deprecated Use `userIdMatchingUserEntityAnnotation` instead.
+                   */
                   resolver: 'usernameMatchingUserEntityName';
                   dangerouslyAllowSignInWithoutUserInCatalog?: boolean;
                 }
@@ -42,6 +45,10 @@ export interface Config {
                 }
               | {
                   resolver: 'preferredUsernameMatchingUserEntityName';
+                  dangerouslyAllowSignInWithoutUserInCatalog?: boolean;
+                }
+              | {
+                  resolver: 'userIdMatchingUserEntityAnnotation';
                   dangerouslyAllowSignInWithoutUserInCatalog?: boolean;
                 }
             >;

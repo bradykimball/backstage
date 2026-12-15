@@ -180,6 +180,62 @@ describe('createPublishGithubPullRequestAction', () => {
     });
   });
 
+  describe('targetPath validation', () => {
+    it('rejects targetPath that escapes the repository subdirectory', async () => {
+      const input: GithubPullRequestActionInput = {
+        repoUrl: 'github.com?owner=myorg&repo=myrepo',
+        title: 'Create my new app',
+        branchName: 'new-app',
+        description: 'This PR is really good',
+        targetPath: 'services/..',
+      };
+      mockDir.setContent({
+        [workspacePath]: { 'file.txt': 'Hello there!' },
+      });
+      const ctx = createMockActionContext({ input, workspacePath });
+
+      await expect(instance.handler(ctx)).rejects.toThrow(
+        "Invalid targetPath 'services/..'",
+      );
+      expect(fakeClient.createPullRequest).not.toHaveBeenCalled();
+    });
+
+    it('rejects filesToDelete entries that escape the repository subdirectory', async () => {
+      const input: GithubPullRequestActionInput = {
+        repoUrl: 'github.com?owner=myorg&repo=myrepo',
+        title: 'Create my new app',
+        branchName: 'new-app',
+        description: 'This PR is really good',
+        targetPath: 'services',
+        filesToDelete: ['../.github/workflows/ci.yml'],
+      };
+      mockDir.setContent({
+        [workspacePath]: { 'file.txt': 'Hello there!' },
+      });
+      const ctx = createMockActionContext({ input, workspacePath });
+
+      await expect(instance.handler(ctx)).rejects.toThrow(
+        "Invalid filesToDelete entry '../.github/workflows/ci.yml'",
+      );
+      expect(fakeClient.createPullRequest).not.toHaveBeenCalled();
+    });
+
+    it('rejects absolute and parent-directory targetPath', async () => {
+      for (const targetPath of ['..', '/etc', 'a/../../b']) {
+        const input: GithubPullRequestActionInput = {
+          repoUrl: 'github.com?owner=myorg&repo=myrepo',
+          title: 'Create my new app',
+          branchName: 'new-app',
+          description: 'This PR is really good',
+          targetPath,
+        };
+        const ctx = createMockActionContext({ input, workspacePath });
+        await expect(instance.handler(ctx)).rejects.toThrow(/targetPath/);
+      }
+      expect(fakeClient.createPullRequest).not.toHaveBeenCalled();
+    });
+  });
+
   describe('with no sourcePath', () => {
     let input: GithubPullRequestActionInput;
     let ctx: ActionContext<GithubPullRequestActionInput, any, any>;
@@ -606,28 +662,13 @@ describe('createPublishGithubPullRequestAction', () => {
 
       ctx = createMockActionContext({ input, workspacePath });
     });
-    it('creates a pull request', async () => {
-      await instance.handler(ctx);
 
-      expect(fakeClient.createPullRequest).toHaveBeenCalledWith({
-        owner: 'myorg',
-        repo: 'myrepo',
-        title: 'Create my new app',
-        head: 'new-app',
-        body: 'This PR is really good',
-        changes: [
-          {
-            commit: 'Create my new app',
-            files: {
-              Makefile: {
-                content: Buffer.from('../../nothing/yet').toString('utf-8'),
-                encoding: 'utf-8',
-                mode: '120000',
-              },
-            },
-          },
-        ],
-      });
+    it('throws an error', async () => {
+      await expect(
+        instance.handler(ctx),
+      ).rejects.toThrowErrorMatchingInlineSnapshot(
+        `"Relative path is not allowed to refer to a directory outside its parent"`,
+      );
     });
   });
 

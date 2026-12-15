@@ -50,10 +50,7 @@ const columnsValues = [
   'auto',
 ] as const;
 
-export const utilityClassMap: Record<
-  string,
-  { class: string; cssVar?: string; values: readonly (string | number)[] }
-> = {
+export const utilityClassMap = {
   m: {
     class: 'bui-m',
     cssVar: '--m',
@@ -199,4 +196,30 @@ export const utilityClassMap: Record<
     class: 'bui-row-span',
     values: columnsValues,
   },
-};
+  grow: {
+    class: 'bui-grow',
+    cssVar: '--grow',
+    values: [],
+    transform: input => (typeof input === 'boolean' ? Number(input) : input),
+  },
+  shrink: {
+    class: 'bui-shrink',
+    cssVar: '--shrink',
+    values: [],
+    transform: input => (typeof input === 'boolean' ? Number(input) : input),
+  },
+  basis: {
+    class: 'bui-basis',
+    cssVar: '--basis',
+    values: [],
+    transform: input => (typeof input === 'number' ? `${input}px` : input),
+  },
+} as const satisfies Record<
+  string,
+  {
+    class: string;
+    cssVar?: string;
+    values: readonly (string | number)[];
+    transform?: (input: unknown) => unknown;
+  }
+>;

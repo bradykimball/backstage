@@ -15,46 +15,28 @@
  */
 
 import { Column as ReactAriaColumn } from 'react-aria-components';
-import { useStyles } from '../../../hooks/useStyles';
-import styles from '../Table.module.css';
-import clsx from 'clsx';
+import { useDefinition } from '../../../hooks/useDefinition';
+import { ColumnDefinition } from '../definition';
 import { ColumnProps } from '../types';
-import { RiArrowUpLine, RiArrowDownLine } from '@remixicon/react';
+import { RiArrowUpLine } from '@remixicon/react';
 
-/** @public */
+/**
+ * A table column header cell with an optional sort toggle and support for resizable widths.
+ *
+ * @public
+ */
 export const Column = (props: ColumnProps) => {
-  const { classNames, cleanedProps } = useStyles<'Table', ColumnProps>(
-    'Table',
-    props,
-  );
-  const { children, ...rest } = cleanedProps;
+  const { ownProps, restProps } = useDefinition(ColumnDefinition, props);
+  const { classes, children } = ownProps;
 
   return (
-    <ReactAriaColumn
-      className={clsx(classNames.head, styles[classNames.head])}
-      {...rest}
-    >
-      {({ allowsSorting, sortDirection }) => (
-        <div
-          className={clsx(
-            classNames.headContent,
-            styles[classNames.headContent],
-          )}
-        >
-          {children}
+    <ReactAriaColumn className={classes.root} {...restProps}>
+      {({ allowsSorting }) => (
+        <div className={classes.headContent}>
+          <span className={classes.headLabel}>{children}</span>
           {allowsSorting && (
-            <span
-              aria-hidden="true"
-              className={clsx(
-                classNames.headSortButton,
-                styles[classNames.headSortButton],
-              )}
-            >
-              {sortDirection === 'ascending' ? (
-                <RiArrowUpLine size={16} />
-              ) : (
-                <RiArrowDownLine size={16} />
-              )}
+            <span aria-hidden="true" className={classes.headSortButton}>
+              <RiArrowUpLine size={16} />
             </span>
           )}
         </div>

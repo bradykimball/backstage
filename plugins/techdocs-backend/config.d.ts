@@ -16,12 +16,14 @@
 
 import { HumanDuration } from '@backstage/types';
 
+import { ContainerRunnerPullOptions } from '@backstage/plugin-techdocs-node';
+
 export interface Config {
   /**
    * Configuration options for the techdocs-backend plugin
    * @see http://backstage.io/docs/features/techdocs/configuration
    */
-  techdocs: {
+  techdocs?: {
     /**
      * Documentation building process depends on the builder attr
      * @visibility frontend
@@ -48,7 +50,21 @@ export interface Config {
       pullImage?: boolean;
 
       /**
-       * Override behavior specific to mkdocs.
+       * Credentials for private registries
+       * @visibility secret
+       */
+      pullOptions?: ContainerRunnerPullOptions;
+
+      /**
+       * Defines the default document generation engine behind TechDocs, used
+       * for entities without a backstage.io/techdocs-engine annotation.
+       * Must match a registered generator. Defaults to "mkdocs".
+       */
+      defaultEngine?: string;
+
+      /**
+       * Override behavior for mkdocs.yml-based builds. Unless noted otherwise,
+       * these settings apply to the MkDocs engine only.
        */
       mkdocs?: {
         /**
@@ -57,6 +73,8 @@ export interface Config {
          * or README.md in case a default <docs-dir>/index.md is not provided.
          * Note that https://www.mkdocs.org/user-guide/configuration/#edit_uri behavior
          * will be broken in these scenarios.
+         *
+         * Also applies to the Zensical engine.
          */
         legacyCopyReadmeMdToIndexMd?: boolean;
 
@@ -64,6 +82,60 @@ export interface Config {
          * List of mkdocs plugins which should be added as default to all mkdocs.yml files.
          */
         defaultPlugins?: string[];
+
+        /**
+         * List of additional MkDocs configuration keys to allow beyond
+         * the default safe allowlist. This can introduce security vulnerabilities.
+         *
+         * WARNING: Some MkDocs configuration keys can execute arbitrary code. For example, the
+         * 'hooks' key allows running arbitrary Python code during documentation generation.
+         * Only use this in trusted environments where all mkdocs.yml files are audited.
+         *
+         * Also applies to the Zensical engine, which reads the same mkdocs.yml, so
+         * this configuration will affect both.
+         *
+         * @see https://www.mkdocs.org/user-guide/configuration/#hooks
+         */
+        dangerouslyAllowAdditionalKeys?: string[];
+
+        /**
+         * List of additional MkDocs plugins to allow beyond the default set.
+         * Plugins not in this list or the default set will be removed from
+         * mkdocs.yml before documentation generation.
+         *
+         * WARNING: Some MkDocs plugins can make outbound HTTP requests or execute
+         * arbitrary code during documentation generation. Only allow plugins that
+         * have been audited for use in your environment, including the configuration
+         * options that documentation authors can supply.
+         *
+         * Also applies to the Zensical engine, which reads the same mkdocs.yml, so
+         * this configuration will affect both.
+         */
+        dangerouslyAllowAdditionalPlugins?: string[];
+
+        /**
+         * List of additional MkDocs markdown extensions to allow beyond the
+         * default set. Extensions not in this list or the default set will
+         * be removed from mkdocs.yml before documentation generation.
+         *
+         * WARNING: Some markdown extensions execute code or load files from
+         * the documentation input directory during documentation generation.
+         * Only allow extensions that have been audited for use in your
+         * environment, including the configuration options that documentation
+         * authors can supply.
+         *
+         * Also applies to the Zensical engine, which reads the same mkdocs.yml,
+         * so this configuration will affect both.
+         */
+        dangerouslyAllowAdditionalExtensions?: string[];
+
+        /**
+         * Disable external fonts for all TechDocs sites.
+         * If not set, the default value is false.
+         * If set to true, the external font will be disabled for all TechDocs sites.
+         * If set to false, the external font will be enabled for all TechDocs sites.
+         */
+        disableExternalFonts?: boolean;
       };
     };
 
@@ -100,7 +172,6 @@ export interface Config {
              * If account ID is not set and no credentials are set, environment variables or aws config file will be used to authenticate.
              * @see https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/loading-node-credentials-environment.html
              * @see https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/loading-node-credentials-shared.html
-             * @visibility secret
              */
             accountId?: string;
             /**
@@ -141,14 +212,12 @@ export interface Config {
              * (Optional) AWS Region.
              * If not set, AWS_REGION environment variable or aws config file will be used.
              * @see https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/setting-region.html
-             * @visibility secret
              */
             region?: string;
             /**
              * (Optional) AWS Endpoint.
              * The endpoint URI to send requests to. The default endpoint is built from the configured region.
              * @see https://docs.aws.amazon.com/AWSJavaScriptSDK/latest/AWS/S3.html#constructor-property
-             * @visibility secret
              */
             endpoint?: string;
             /**

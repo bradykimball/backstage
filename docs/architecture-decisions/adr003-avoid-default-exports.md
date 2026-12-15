@@ -23,7 +23,7 @@ as `import { default as localName } from 'the-module';`.
 However, there are numerous reasons to avoid default exports, as documented by
 others before:
 
-- https://humanwhocodes.com/blog/2019/01/stop-using-default-exports-javascript-module/
+- <https://humanwhocodes.com/blog/2019/01/stop-using-default-exports-javascript-module/>
 
 A summary:
 
@@ -48,7 +48,7 @@ benefits. A few are:
 ## Decision
 
 We will stop using default exports except when absolutely necessary (such as
-[`React.lazy`](https://reactjs.org/docs/code-splitting.html#reactlazy) modules).
+[`React.lazy`](https://18.react.dev/reference/react/lazy) modules).
 A workaround exists for those that would prefer to never use `default`:
 
 ```ts

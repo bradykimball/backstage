@@ -14,25 +14,46 @@
  * limitations under the License.
  */
 
-import { promisify } from 'util';
 import * as winston from 'winston';
-import { execFile } from 'child_process';
+import { runCheck } from '@backstage/cli-common';
 
 export async function checkIfDockerIsOperational(
   logger: winston.Logger,
 ): Promise<boolean> {
   logger.info('Checking Docker status...');
-  try {
-    const runCheck = promisify(execFile);
-    await runCheck('docker', ['info'], { shell: true });
+  const isOperational = await runCheck(['docker', 'info']);
+  if (isOperational) {
     logger.info(
-      'Docker is up and running. Proceed to starting up mkdocs server',
+      'Docker is up and running. Proceed to starting up documentation server',
     );
     return true;
-  } catch {
-    logger.error(
-      'Docker is not running. Exiting. Please check status of Docker daemon with `docker info` before re-running',
-    );
-    return false;
   }
+  logger.error(
+    'Docker is not running. Exiting. Please check status of Docker daemon with `docker info` before re-running',
+  );
+  return false;
+}
+
+/**
+ * Picks the value of a renamed flag, warning whenever the deprecated name is
+ * used and noting when it is ignored because the new name is also set.
+ */
+export function resolveDeprecatedOption(
+  logger: { warn(message: string): void },
+  options: {
+    value: string | undefined;
+    flag: string;
+    deprecatedValue: string | undefined;
+    deprecatedFlag: string;
+  },
+): string | undefined {
+  const { value, flag, deprecatedValue, deprecatedFlag } = options;
+  if (deprecatedValue !== undefined) {
+    const ignored =
+      value !== undefined ? ` Ignoring it because ${flag} is also set.` : '';
+    logger.warn(
+      `${deprecatedFlag} is deprecated and will be removed in a future release. Use ${flag} instead.${ignored}`,
+    );
+  }
+  return value ?? deprecatedValue;
 }

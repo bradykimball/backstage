@@ -18,7 +18,9 @@ const HomePage = () => {
   const { siteConfig } = useDocusaurusContext();
 
   const [hiddenNewsletterBanner, setHideNewsletterBanner] = useState(() => {
-    return JSON.parse(localStorage.getItem(hiddenNewsletterBannerKey)) || false;
+    return JSON.parse(
+      localStorage.getItem(hiddenNewsletterBannerKey) ?? 'false',
+    );
   });
 
   const hideNewsletterBanner = (shouldHide: boolean) => {
@@ -44,7 +46,7 @@ const HomePage = () => {
                     <div className="text--left bannerContent">
                       🗞️ Want to stay up to date with Backstage? Sign up for our{' '}
                       <Link
-                        to="https://info.backstage.spotify.com/newsletter_subscribe"
+                        to="https://spoti.fi/backstagenewsletter"
                         className="text--secondary"
                       >
                         Newsletter
@@ -84,7 +86,7 @@ const HomePage = () => {
                   label: 'GITHUB',
                 },
                 {
-                  link: 'https://info.backstage.spotify.com/office-hours',
+                  link: 'https://spoti.fi/backstageofficehours',
                   label: 'OFFICE HOURS',
                 },
               ]}

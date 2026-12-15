@@ -15,4 +15,10 @@
  */
 
 export { Grid } from './Grid';
-export type { GridProps, GridItemProps } from './types';
+export { GridDefinition, GridItemDefinition } from './definition';
+export type {
+  GridProps,
+  GridOwnProps,
+  GridItemProps,
+  GridItemOwnProps,
+} from './types';

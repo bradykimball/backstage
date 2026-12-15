@@ -34,6 +34,12 @@ export interface Config {
       target: string;
 
       /**
+       * Whether to read users and groups sequentially using one LDAP connection.
+       * Defaults to false.
+       */
+      disableParallelReads?: boolean;
+
+      /**
        * The settings to use for the bind command. If none are specified,
        * the bind command is not issued.
        */
@@ -85,7 +91,7 @@ export interface Config {
               sizeLimit?: number;
               timeLimit?: number;
               derefAliases?: number;
-              typesOnly?: boolean;
+              returnAttributeValues?: boolean;
               paged?:
                 | boolean
                 | {
@@ -165,7 +171,7 @@ export interface Config {
               sizeLimit?: number;
               timeLimit?: number;
               derefAliases?: number;
-              typesOnly?: boolean;
+              returnAttributeValues?: boolean;
               paged?:
                 | boolean
                 | {
@@ -250,7 +256,7 @@ export interface Config {
               sizeLimit?: number;
               timeLimit?: number;
               derefAliases?: number;
-              typesOnly?: boolean;
+              returnAttributeValues?: boolean;
               paged?:
                 | boolean
                 | {
@@ -340,7 +346,7 @@ export interface Config {
               sizeLimit?: number;
               timeLimit?: number;
               derefAliases?: number;
-              typesOnly?: boolean;
+              returnAttributeValues?: boolean;
               paged?:
                 | boolean
                 | {
@@ -449,6 +455,12 @@ export interface Config {
           target: string;
 
           /**
+           * Whether to read users and groups sequentially using one LDAP connection.
+           * Defaults to false.
+           */
+          disableParallelReads?: boolean;
+
+          /**
            * The settings to use for the bind command. If none are specified,
            * the bind command is not issued.
            */
@@ -500,7 +512,7 @@ export interface Config {
                   sizeLimit?: number;
                   timeLimit?: number;
                   derefAliases?: number;
-                  typesOnly?: boolean;
+                  returnAttributeValues?: boolean;
                   paged?:
                     | boolean
                     | {
@@ -580,7 +592,7 @@ export interface Config {
                   sizeLimit?: number;
                   timeLimit?: number;
                   derefAliases?: number;
-                  typesOnly?: boolean;
+                  returnAttributeValues?: boolean;
                   paged?:
                     | boolean
                     | {
@@ -666,7 +678,7 @@ export interface Config {
                   sizeLimit?: number;
                   timeLimit?: number;
                   derefAliases?: number;
-                  typesOnly?: boolean;
+                  returnAttributeValues?: boolean;
                   paged?:
                     | boolean
                     | {
@@ -756,7 +768,7 @@ export interface Config {
                   sizeLimit?: number;
                   timeLimit?: number;
                   derefAliases?: number;
-                  typesOnly?: boolean;
+                  returnAttributeValues?: boolean;
                   paged?:
                     | boolean
                     | {
@@ -914,7 +926,7 @@ export interface Config {
               sizeLimit?: number;
               timeLimit?: number;
               derefAliases?: number;
-              typesOnly?: boolean;
+              returnAttributeValues?: boolean;
               paged?:
                 | boolean
                 | {
@@ -997,7 +1009,7 @@ export interface Config {
               sizeLimit?: number;
               timeLimit?: number;
               derefAliases?: number;
-              typesOnly?: boolean;
+              returnAttributeValues?: boolean;
               paged?:
                 | boolean
                 | {

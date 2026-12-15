@@ -24,6 +24,7 @@ export type {
   AzureDevOpsCredentialKind,
   AzureCredentialBase,
   AzureClientSecretCredential,
+  AzureClientCertificateCredential,
   AzureManagedIdentityCredential,
   AzureManagedIdentityClientAssertionCredential,
   PersonalAccessTokenCredential,
@@ -38,5 +39,3 @@ export {
 
 export * from './types';
 export { DefaultAzureDevOpsCredentialsProvider } from './DefaultAzureDevOpsCredentialsProvider';
-
-export * from './deprecated';

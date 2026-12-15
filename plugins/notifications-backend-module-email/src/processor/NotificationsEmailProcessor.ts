@@ -17,6 +17,7 @@
 import {
   NotificationProcessor,
   NotificationSendOptions,
+  resolveNotificationLink,
 } from '@backstage/plugin-notifications-node';
 import {
   AuthService,
@@ -45,6 +46,8 @@ import { DefaultAwsCredentialsManager } from '@backstage/integration-aws-node';
 import { NotificationTemplateRenderer } from '../extensions';
 import Mail from 'nodemailer/lib/mailer';
 import pThrottle from 'p-throttle';
+import { SendEmailCommandInput } from '@aws-sdk/client-sesv2';
+import { isValidNotificationEmail } from './isValidNotificationEmail';
 
 export class NotificationsEmailProcessor implements NotificationProcessor {
   private transporter: any;
@@ -53,11 +56,13 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
   private readonly sender: string;
   private readonly replyTo?: string;
   private readonly sesConfig?: Config;
+  private readonly sesOptions?: Partial<SendEmailCommandInput>;
   private readonly cacheTtl: number;
   private readonly concurrencyLimit: number;
   private readonly throttleInterval: number;
   private readonly frontendBaseUrl: string;
   private readonly filter: NotificationProcessorFilters;
+  private readonly allowedEmailDomains?: string[];
   private readonly allowlistEmailAddresses?: string[];
   private readonly denylistEmailAddresses?: string[];
 
@@ -91,6 +96,7 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
     this.sender = emailProcessorConfig.getString('sender');
     this.replyTo = emailProcessorConfig.getOptionalString('replyTo');
     this.sesConfig = emailProcessorConfig.getOptionalConfig('sesConfig');
+    this.sesOptions = this.getSesOptions();
     this.concurrencyLimit =
       emailProcessorConfig.getOptionalNumber('concurrencyLimit') ?? 2;
     this.throttleInterval = emailProcessorConfig.has('throttleInterval')
@@ -106,12 +112,15 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
         )
       : 3_600_000;
     this.frontendBaseUrl = config.getString('app.baseUrl');
-    this.allowlistEmailAddresses = emailProcessorConfig.getOptionalStringArray(
-      'allowlistEmailAddresses',
-    );
-    this.denylistEmailAddresses = emailProcessorConfig.getOptionalStringArray(
-      'denylistEmailAddresses',
-    );
+    this.allowedEmailDomains = emailProcessorConfig
+      .getOptionalStringArray('allowedEmailDomains')
+      ?.map(domain => domain.toLowerCase());
+    this.allowlistEmailAddresses = emailProcessorConfig
+      .getOptionalStringArray('allowlistEmailAddresses')
+      ?.map(address => address.trim().toLowerCase());
+    this.denylistEmailAddresses = emailProcessorConfig
+      .getOptionalStringArray('denylistEmailAddresses')
+      ?.map(address => address.trim().toLowerCase());
     this.filter = getProcessorFiltersFromConfig(emailProcessorConfig);
   }
 
@@ -234,16 +243,63 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
       return [];
     }
 
-    if (this.allowlistEmailAddresses) {
-      emails = emails.filter(email =>
-        this.allowlistEmailAddresses?.includes(email),
+    emails = emails.filter(email => {
+      if (isValidNotificationEmail(email)) {
+        return true;
+      }
+      this.logger.warn(
+        `Skipping invalid notification email address for delivery: ${email}`,
+      );
+      return false;
+    });
+
+    let skippedOutsideDomains = 0;
+    emails = emails.filter(email => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const onAllowlist =
+        this.allowlistEmailAddresses?.includes(normalizedEmail);
+
+      // Allowlisted addresses are accepted even outside allowedEmailDomains.
+      if (onAllowlist) {
+        return true;
+      }
+
+      if (this.allowedEmailDomains) {
+        const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
+        if (this.allowedEmailDomains.includes(domain)) {
+          return true;
+        }
+        this.logger.debug(
+          `Skipping notification email address outside allowedEmailDomains: ${email}`,
+        );
+        skippedOutsideDomains += 1;
+        return false;
+      }
+
+      // Allowlist-only closed mode when no domain list is configured.
+      if (this.allowlistEmailAddresses) {
+        return false;
+      }
+
+      return true;
+    });
+
+    if (skippedOutsideDomains > 0) {
+      this.logger.info(
+        `Skipped ${skippedOutsideDomains} notification email address(es) outside allowedEmailDomains`,
       );
     }
 
     if (this.denylistEmailAddresses) {
-      emails = emails.filter(
-        email => !this.denylistEmailAddresses?.includes(email),
-      );
+      emails = emails.filter(email => {
+        if (this.denylistEmailAddresses?.includes(email.trim().toLowerCase())) {
+          this.logger.warn(
+            `Skipping denylisted notification email address: ${email}`,
+          );
+          return false;
+        }
+        return true;
+      });
     }
     return emails;
   }
@@ -269,21 +325,13 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
     );
   }
 
-  private getNotificationLink(notification: Notification) {
+  private getNotificationLink(notification: Notification): string {
     if (notification.payload.link) {
-      const stripLeadingSlash = (s: string) => s.replace(/^\//, '');
-      const ensureTrailingSlash = (s: string) => s.replace(/\/?$/, '/');
-
-      try {
-        const url = new URL(
-          stripLeadingSlash(notification.payload.link),
-          ensureTrailingSlash(this.frontendBaseUrl),
-        );
-        return url.toString();
-      } catch (_e) {
-        // noop: fallback to relative URL
-      }
-      return notification.payload.link;
+      const resolvedLink = resolveNotificationLink(
+        notification.payload.link,
+        this.frontendBaseUrl,
+      );
+      return resolvedLink ?? notification.payload.link;
     }
     return `${this.frontendBaseUrl}/notifications`;
   }
@@ -307,20 +355,23 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
     return contentParts.join('\n\n');
   }
 
-  private async getSesOptions() {
+  private getSesOptions(): Partial<SendEmailCommandInput> | undefined {
     if (!this.sesConfig) {
       return undefined;
     }
-    const ses: Record<string, string> = {};
-    const sourceArn = this.sesConfig.getOptionalString('sourceArn');
+    const ses: Partial<SendEmailCommandInput> = {};
     const fromArn = this.sesConfig.getOptionalString('fromArn');
+    const sourceArn = this.sesConfig.getOptionalString('sourceArn');
     const configurationSetName = this.sesConfig.getOptionalString(
       'configurationSetName',
     );
 
-    if (sourceArn) ses.SourceArn = sourceArn;
-    if (fromArn) ses.FromArn = fromArn;
+    if (fromArn) ses.FromEmailAddressIdentityArn = fromArn;
     if (configurationSetName) ses.ConfigurationSetName = configurationSetName;
+    if (sourceArn)
+      this.logger.warn(
+        'sourceArn is not supported in SESv2 and will be ignored',
+      );
 
     return Object.keys(ses).length > 0 ? ses : undefined;
   }
@@ -332,7 +383,7 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
       html: this.getHtmlContent(notification),
       text: this.getTextContent(notification),
       replyTo: this.replyTo,
-      ses: await this.getSesOptions(),
+      ses: this.sesOptions,
     };
 
     await this.sendMails(mailOptions, emails);
@@ -350,7 +401,7 @@ export class NotificationsEmailProcessor implements NotificationProcessor {
       html: await this.templateRenderer?.getHtml?.(notification),
       text: await this.templateRenderer?.getText?.(notification),
       replyTo: this.replyTo,
-      ses: await this.getSesOptions(),
+      ses: this.sesOptions,
     };
 
     await this.sendMails(mailOptions, emails);

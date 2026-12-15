@@ -2,9 +2,11 @@ name: CI
 on:
   # NOTE: If you change these you must update ci-noop.yml as well
   pull_request:
-    paths-ignore:
-      - 'microsite/**'
-      - 'beps/**'
+    paths:
+      - '**'
+      - '!microsite/**'
+      - 'microsite/data/**'
+      - '!beps/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20.x, 22.x]
+        node-version: [24.x, 26.x]
 
     env:
       CI: true
@@ -28,20 +30,32 @@ jobs:
     name: Install ${{ matrix.node-version }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Store the PR number for the Sync Pull Requests workflow
+      - name: Save PR context
+        if: matrix.node-version == '24.x'
+        run: |
+          mkdir -p ./context
+          echo "${{ github.event.pull_request.number }}" > ./context/pr-number
+      - uses: actions/upload-artifact@v7
+        if: matrix.node-version == '24.x'
+        with:
+          name: pr-context
+          path: context/
+
+      - uses: actions/checkout@v7
 
       - name: use node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ matrix.node-version == '26.x' && '26.13.0' || '24.22.1' }}
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       - name: yarn install
-        uses: backstage/actions/yarn-install@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+        uses: backstage/actions/yarn-install@v0.7.13
         with:
           cache-prefix: ${{ runner.os }}-v${{ matrix.node-version }}
 
@@ -55,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20.x, 22.x]
+        node-version: [24.x, 26.x]
 
     env:
       CI: true
@@ -64,22 +78,25 @@ jobs:
     name: Verify ${{ matrix.node-version }}
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@v7
 
       - name: use node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ matrix.node-version == '26.x' && '26.13.0' || '24.22.1' }}
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       - name: yarn install
-        uses: backstage/actions/yarn-install@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+        uses: backstage/actions/yarn-install@v0.7.13
         with:
           cache-prefix: ${{ runner.os }}-v${{ matrix.node-version }}
+
+      - name: verify Yarn patches
+        run: yarn backstage-cli pm verify-patches
 
       - name: verify yarn dependency duplicates
         run: node scripts/verify-lockfile-duplicates.js
@@ -115,21 +132,44 @@ jobs:
       - name: lint openapi yaml files
         run: yarn backstage-repo-tools repo schema openapi lint
 
-      - name: verify openapi yaml file matches generated ts file
-        run: yarn backstage-repo-tools repo schema openapi verify
+      - name: validate openapi yaml file matches generated ts file
+        run: yarn backstage-repo-tools repo schema openapi validate
 
-      - name: verify doc links
-        run: node scripts/verify-links.js
+      - name: verify plugin directory
+        run: node scripts/verify-plugin-directory.js
+
+      - name: verify agent skills
+        run: node scripts/verify-skills.js
+
+      - name: test release scripts
+        run: yarn node --test scripts/*.test.js
 
       - name: build all packages
         run: yarn backstage-cli repo build --all
 
-        # For now BUI has a custom build script and needs to be built separately
-      - name: build BUI
-        run: yarn --cwd packages/ui build
+        # Build docs-ui to ensure documentation site builds successfully
+      - name: install docs-ui dependencies
+        working-directory: docs-ui
+        run: yarn install
+
+      - name: build docs-ui
+        working-directory: docs-ui
+        run: yarn build
 
       - name: verify type dependencies
         run: yarn lint:type-deps
+
+      - name: fetch release docs from master
+        if: startsWith(github.base_ref, 'patch/')
+        run: git fetch origin master --depth 1
+
+      - name: verify doc links
+        if: ${{ !startsWith(github.base_ref, 'patch/') }}
+        run: node scripts/verify-links.js
+
+      - name: verify doc links against master release docs
+        if: startsWith(github.base_ref, 'patch/')
+        run: node scripts/verify-links.js --release-docs-ref=FETCH_HEAD
 
       - name: ensure clean working directory
         run: |
@@ -144,6 +184,23 @@ jobs:
             exit 1
           fi
 
+  typos:
+    runs-on: ubuntu-latest
+
+    name: Spell Check
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@v2
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@v7
+
+      - name: check for typos
+        uses: crate-ci/typos@v1.52.2
+        with:
+          config: typos.toml
+
   # The test job runs all tests as well as any verification step that
   # requires a diff towards master.
   test:
@@ -154,12 +211,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20.x, 22.x]
+        node-version: [24.x, 26.x]
 
     name: Test ${{ matrix.node-version }}
     services:
       postgres18:
-        image: postgres:18
+        image: postgres:18@sha256:74935e72241653ca55e0414067e6d8763aceb8a810eb51b452253ec3dcfc4336
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -170,7 +227,7 @@ jobs:
         ports:
           - 5432/tcp
       postgres14:
-        image: postgres:14
+        image: postgres:14@sha256:14bfab572eec6abf65892e1db7c3ba8d41b2a2855c1b143664907d6e146eb6e1
         env:
           POSTGRES_PASSWORD: postgres
         options: >-
@@ -181,7 +238,7 @@ jobs:
         ports:
           - 5432/tcp
       mysql8:
-        image: mysql:8
+        image: mysql:8.4@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902
         env:
           MYSQL_ROOT_PASSWORD: root
         options: >-
@@ -192,7 +249,7 @@ jobs:
         ports:
           - 3306/tcp
       redis:
-        image: redis:7
+        image: redis:7@sha256:4fa24486b8bcca8eec45ee0eb166edc674795e53a2b53d1a9ef263eecebaac85
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -203,30 +260,34 @@ jobs:
 
     env:
       CI: true
-      NODE_OPTIONS: --max-old-space-size=8192 --no-node-snapshot --experimental-vm-modules
+      NODE_OPTIONS: --max-old-space-size=8192 --experimental-vm-modules
       INTEGRATION_TEST_GITHUB_TOKEN: ${{ secrets.INTEGRATION_TEST_GITHUB_TOKEN }}
       INTEGRATION_TEST_GITLAB_TOKEN: ${{ secrets.INTEGRATION_TEST_GITLAB_TOKEN }}
       INTEGRATION_TEST_BITBUCKET_TOKEN: ${{ secrets.INTEGRATION_TEST_BITBUCKET_TOKEN }}
       INTEGRATION_TEST_AZURE_TOKEN: ${{ secrets.INTEGRATION_TEST_AZURE_TOKEN }}
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@v7
+
+        # Only trees and paths are needed here, to check the release and to scope
+        # linting and testing to changed packages, so skip historical blob
+        # content rather than transferring the whole branch.
       - name: fetch master branch
-        run: git fetch origin master
+        run: git fetch --filter=blob:none origin master
 
         # Need to fetch the base branch to be able to verify the release
       - name: fetch base branch
         if: github.event.pull_request.base.ref != 'master'
-        run: git fetch origin ${{ github.event.pull_request.base.ref }}
+        run: git fetch --filter=blob:none origin ${{ github.event.pull_request.base.ref }}
 
       - name: use node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ matrix.node-version == '26.x' && '26.13.0' || '24.22.1' }}
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       - name: yarn install
-        uses: backstage/actions/yarn-install@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+        uses: backstage/actions/yarn-install@v0.7.13
         with:
           cache-prefix: ${{ runner.os }}-v${{ matrix.node-version }}
 
@@ -236,7 +297,7 @@ jobs:
 
       # Use the lower-level cache actions for the success cache, so that we can store the cache even on failed builds
       - name: restore backstage-cli cache
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        uses: actions/cache/restore@v6
         with:
           path: .cache/backstage-cli
           key: ${{ runner.os }}-v${{ matrix.node-version }}-backstage-cli-${{ github.run_id }}
@@ -247,10 +308,11 @@ jobs:
         run: yarn prettier:check --cache --cache-location .cache/backstage-cli/.prettier-cache
 
       - name: lint changed packages
-        run: yarn backstage-cli repo lint --since origin/master --successCache --successCacheDir .cache/backstage-cli
+        run: yarn backstage-cli repo lint --since origin/master --success-cache --success-cache-dir .cache/backstage-cli
 
       - name: test changed packages
-        run: yarn backstage-cli repo test --maxWorkers=3 --workerIdleMemoryLimit=1300M --since origin/master --successCache --successCacheDir .cache/backstage-cli
+        id: test
+        run: yarn backstage-cli repo test --maxWorkers=3 --workerIdleMemoryLimit=1300M --since origin/master --success-cache --success-cache-dir .cache/backstage-cli
         env:
           BACKSTAGE_TEST_DISABLE_DOCKER: 1
           BACKSTAGE_TEST_DATABASE_POSTGRES18_CONNECTION_STRING: postgresql://postgres:postgres@localhost:${{ job.services.postgres18.ports[5432] }}
@@ -258,17 +320,13 @@ jobs:
           BACKSTAGE_TEST_DATABASE_MYSQL8_CONNECTION_STRING: mysql://root:root@localhost:${{ job.services.mysql8.ports[3306] }}/ignored
           BACKSTAGE_TEST_CACHE_REDIS7_CONNECTION_STRING: redis://localhost:${{ job.services.redis.ports[6379] }}
 
-      # Always save success cache even if there were failures, that way it can be used in re-triggered builds
+      # Save successful test results even if other tests failed
       - name: save backstage-cli cache
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
-        if: always()
+        uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         with:
           path: .cache/backstage-cli
           key: ${{ runner.os }}-v${{ matrix.node-version }}-backstage-cli-${{ github.run_id }}
-
-      # We run the test cases before verifying the specs to prevent any failing tests from causing errors.
-      - name: verify openapi specs against test cases
-        run: yarn backstage-repo-tools repo schema openapi test
 
       - name: ensure clean working directory
         run: |

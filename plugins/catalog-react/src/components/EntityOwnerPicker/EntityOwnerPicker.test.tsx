@@ -28,7 +28,11 @@ import {
   renderInTestApp,
   TestApiRegistry,
 } from '@backstage/test-utils';
-import { catalogApiRef } from '../..';
+import {
+  catalogApiRef,
+  defaultEntityPresentation,
+  entityPresentationApiRef,
+} from '../..';
 import { errorApiRef } from '@backstage/core-plugin-api';
 import { QueryEntitiesCursorRequest } from '@backstage/catalog-client';
 
@@ -203,7 +207,7 @@ describe('<EntityOwnerPicker mode="all" />', () => {
     );
 
     expect(mockCatalogApi.getEntitiesByRefs).toHaveBeenCalledWith({
-      entityRefs: ['another-owner'],
+      entityRefs: ['group:default/another-owner'],
     });
     expect(updateFilters).toHaveBeenLastCalledWith({
       owners: new EntityOwnerFilter(['group:default/another-owner']),
@@ -249,7 +253,7 @@ describe('<EntityOwnerPicker mode="all" />', () => {
     );
 
     expect(mockCatalogApi.getEntitiesByRefs).toHaveBeenCalledWith({
-      entityRefs: ['another-owner'],
+      entityRefs: ['group:default/another-owner'],
     });
 
     fireEvent.click(screen.getByTestId('owner-picker-expand'));
@@ -341,7 +345,7 @@ describe('<EntityOwnerPicker mode="all" />', () => {
       </ApiProvider>,
     );
     expect(mockCatalogApi.getEntitiesByRefs).toHaveBeenCalledWith({
-      entityRefs: ['team-a'],
+      entityRefs: ['group:default/team-a'],
     });
     expect(updateFilters).toHaveBeenLastCalledWith({
       owners: new EntityOwnerFilter(['group:default/team-a']),
@@ -360,6 +364,76 @@ describe('<EntityOwnerPicker mode="all" />', () => {
     );
     expect(updateFilters).toHaveBeenLastCalledWith({
       owners: new EntityOwnerFilter(['group:default/team-b']),
+    });
+  });
+
+  it('calls fetch with lowercased input and displays results', async () => {
+    const updateFilters = jest.fn();
+    const someOwnerEntities: Entity[] = [
+      {
+        apiVersion: '1',
+        kind: 'Group',
+        metadata: {
+          name: 'some-owner',
+        },
+      },
+      {
+        apiVersion: '1',
+        kind: 'Group',
+        metadata: {
+          name: 'some-owner-2',
+        },
+        spec: {
+          profile: {
+            displayName: 'Some Owner 2',
+          },
+        },
+      },
+    ];
+    mockCatalogApi.queryEntities.mockImplementation(async _request => {
+      const totalItems = 2;
+      return {
+        items: someOwnerEntities,
+        pageInfo: {
+          nextCursor: '',
+        },
+        totalItems,
+      };
+    });
+    await renderInTestApp(
+      <ApiProvider apis={mockApis}>
+        <MockEntityListContextProvider
+          value={{
+            updateFilters,
+          }}
+        >
+          <EntityOwnerPicker mode="all" />
+        </MockEntityListContextProvider>
+      </ApiProvider>,
+    );
+
+    expect(mockCatalogApi.getEntitiesByRefs).not.toHaveBeenCalled();
+    expect(updateFilters).toHaveBeenLastCalledWith({
+      owners: undefined,
+    });
+
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'Some-Owner' } });
+
+    await waitFor(() =>
+      expect(screen.getByText('some-owner')).toBeInTheDocument(),
+    );
+    expect(mockCatalogApi.queryEntities).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fullTextFilter: expect.objectContaining({
+          term: 'some-owner',
+        }),
+      }),
+    );
+
+    fireEvent.click(screen.getByText('some-owner'));
+    expect(updateFilters).toHaveBeenLastCalledWith({
+      owners: new EntityOwnerFilter(['group:default/some-owner']),
     });
   });
 });
@@ -541,5 +615,65 @@ describe('<EntityOwnerPicker mode="owners-only" />', () => {
     expect(updateFilters).toHaveBeenLastCalledWith({
       owners: new EntityOwnerFilter(['group:default/team-b']),
     });
+  });
+
+  it('renders human-readable titles using entity ref string for presentation lookup', async () => {
+    // Regression test for the bug where owners-only mode showed opaque entity
+    // names instead of human-readable titles. The facets endpoint returns only
+    // entity refs, so useFacetsEntities creates stub entities with no title.
+    // Passing the stub entity directly to useEntityPresentation caused the
+    // presentation API to treat it as a complete entity and skip async
+    // resolution. Passing the stringified ref instead lets the presentation API
+    // fetch and cache the full entity with its title.
+    const mockPresentationApi = {
+      forEntity: jest.fn((entityOrRef: Entity | string) => {
+        if (typeof entityOrRef === 'string') {
+          const titlesByRef: Record<string, string> = {
+            'group:default/org-id-12345': 'Engineering Team',
+          };
+          const primaryTitle = titlesByRef[entityOrRef] ?? entityOrRef;
+          const snapshot = { entityRef: entityOrRef, primaryTitle };
+          return { snapshot, promise: Promise.resolve(snapshot) };
+        }
+        // Entity passed directly: use whatever's on the stub (no title → name only)
+        const ref = stringifyEntityRef(entityOrRef);
+        const snapshot = {
+          ...defaultEntityPresentation(entityOrRef),
+          entityRef: ref,
+        };
+        return { snapshot, promise: Promise.resolve(snapshot) };
+      }),
+    };
+
+    mockCatalogApi.getEntityFacets.mockResolvedValue({
+      facets: {
+        'relations.ownedBy': [
+          { count: 1, value: 'group:default/org-id-12345' },
+        ],
+      },
+    });
+
+    const testApis = TestApiRegistry.from(
+      [catalogApiRef, mockCatalogApi],
+      [errorApiRef, mockErrorApi],
+      [entityPresentationApiRef, mockPresentationApi],
+    );
+
+    await renderInTestApp(
+      <ApiProvider apis={testApis}>
+        <MockEntityListContextProvider value={{}}>
+          <EntityOwnerPicker mode="owners-only" />
+        </MockEntityListContextProvider>
+      </ApiProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('owner-picker-expand'));
+
+    await waitFor(() =>
+      expect(screen.getByText('Engineering Team')).toBeInTheDocument(),
+    );
+
+    expect(mockCatalogApi.getEntityFacets).toHaveBeenCalledTimes(1);
+    expect(mockCatalogApi.getEntitiesByRefs).not.toHaveBeenCalled();
   });
 });

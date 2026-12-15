@@ -33,11 +33,16 @@ import { EntityOwnerFilter } from '../../filters';
 import { useDebouncedEffect } from '@react-hookz/web';
 import PersonIcon from '@material-ui/icons/Person';
 import GroupIcon from '@material-ui/icons/Group';
-import { humanizeEntity, humanizeEntityRef } from '../EntityRefLink/humanize';
+import {
+  entityPresentationApiRef,
+  entityPresentationSnapshot,
+} from '../../apis';
 import { useFetchEntities } from './useFetchEntities';
+import { VirtualizedListbox } from './VirtualizedListbox';
 import { withStyles } from '@material-ui/core/styles';
 import { useEntityPresentation } from '../../apis';
 import { catalogReactTranslationRef } from '../../translation';
+import { useApiHolder } from '@backstage/core-plugin-api';
 import { useTranslationRef } from '@backstage/core-plugin-api/alpha';
 import { CatalogAutocomplete } from '../CatalogAutocomplete';
 
@@ -84,10 +89,19 @@ export type EntityOwnerPickerProps = {
   mode?: 'owners-only' | 'all';
 };
 
-function RenderOptionLabel(props: { entity: Entity; isSelected: boolean }) {
+function RenderOptionLabel(props: {
+  entity: Entity;
+  isSelected: boolean;
+  mode: 'owners-only' | 'all';
+}) {
   const classes = useStyles();
-  const isGroup = props.entity.kind.toLocaleLowerCase('en-US') === 'group';
-  const { primaryTitle: title } = useEntityPresentation(props.entity);
+  const isGroup = props.entity.kind.toLowerCase() === 'group';
+  // owners-only stubs lack title/displayName; pass ref string so the presentation API fetches the full entity.
+  const entityOrRef: Entity | string =
+    props.mode === 'owners-only'
+      ? stringifyEntityRef(props.entity)
+      : props.entity;
+  const { primaryTitle: title } = useEntityPresentation(entityOrRef);
   return (
     <Box className={classes.fullWidth}>
       <FixedWidthFormControlLabel
@@ -124,6 +138,8 @@ function RenderOptionLabel(props: { entity: Entity; isSelected: boolean }) {
 export const EntityOwnerPicker = (props?: EntityOwnerPickerProps) => {
   const classes = useStyles();
   const { mode = 'owners-only' } = props || {};
+  const apis = useApiHolder();
+  const entityPresentationApi = apis.get(entityPresentationApiRef);
   const {
     updateFilters,
     filters,
@@ -138,15 +154,23 @@ export const EntityOwnerPicker = (props?: EntityOwnerPickerProps) => {
     [ownersParameter],
   );
 
+  // Query parameters may contain humanized refs (e.g. `guests` rather than
+  // `group:default/guests`), so they are normalized before being stored.
   const [selectedOwners, setSelectedOwners] = useState<string[]>(
-    queryParamOwners.length ? queryParamOwners : filters.owners?.values ?? [],
+    queryParamOwners.length
+      ? new EntityOwnerFilter(queryParamOwners).values
+      : filters.owners?.values ?? [],
   );
 
   const [{ value, loading }, handleFetch, cache] = useFetchEntities({
     mode,
     initialSelectedOwnersRefs: selectedOwners,
   });
-  useDebouncedEffect(() => handleFetch({ text }), [text, handleFetch], 250);
+  useDebouncedEffect(
+    () => handleFetch({ text: text.toLowerCase() }),
+    [text, handleFetch],
+    250,
+  );
 
   const availableOwners = value?.items || [];
 
@@ -167,11 +191,7 @@ export const EntityOwnerPicker = (props?: EntityOwnerPickerProps) => {
     });
   }, [selectedOwners, updateFilters]);
 
-  if (
-    ['user', 'group'].includes(
-      filters.kind?.value.toLocaleLowerCase('en-US') || '',
-    )
-  ) {
+  if (['user', 'group'].includes(filters.kind?.value.toLowerCase() || '')) {
     return null;
   }
 
@@ -191,6 +211,15 @@ export const EntityOwnerPicker = (props?: EntityOwnerPickerProps) => {
           return o === v;
         }}
         getOptionLabel={o => {
+          if (mode === 'owners-only') {
+            // Stubs have no title; use string ref so entityPresentationSnapshot hits the API cache.
+            const ref = typeof o === 'string' ? o : stringifyEntityRef(o);
+            return entityPresentationSnapshot(
+              ref,
+              undefined,
+              entityPresentationApi,
+            ).primaryTitle;
+          }
           const entity =
             typeof o === 'string'
               ? cache.getEntity(o) ||
@@ -199,7 +228,11 @@ export const EntityOwnerPicker = (props?: EntityOwnerPickerProps) => {
                   defaultNamespace: 'default',
                 })
               : o;
-          return humanizeEntity(entity, humanizeEntityRef(entity));
+          return entityPresentationSnapshot(
+            entity,
+            undefined,
+            entityPresentationApi,
+          ).primaryTitle;
         }}
         onChange={(_: object, owners) => {
           setText('');
@@ -217,12 +250,19 @@ export const EntityOwnerPicker = (props?: EntityOwnerPickerProps) => {
         }}
         filterOptions={x => x}
         renderOption={(entity, { selected }) => {
-          return <RenderOptionLabel entity={entity} isSelected={selected} />;
+          return (
+            <RenderOptionLabel
+              entity={entity}
+              isSelected={selected}
+              mode={mode}
+            />
+          );
         }}
         name="owner-picker"
         onInputChange={(_e, inputValue) => {
           setText(inputValue);
         }}
+        ListboxComponent={VirtualizedListbox}
         ListboxProps={{
           onScroll: (e: MouseEvent) => {
             const element = e.currentTarget;

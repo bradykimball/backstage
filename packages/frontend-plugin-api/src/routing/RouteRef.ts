@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { OpaqueRouteRef } from '@internal/frontend';
 import { describeParentCallSite } from './describeParentCallSite';
 import { AnyRouteRefParams } from './types';
 
@@ -29,95 +30,10 @@ import { AnyRouteRefParams } from './types';
 export interface RouteRef<
   TParams extends AnyRouteRefParams = AnyRouteRefParams,
 > {
+  /** Marker for an opaque route reference. */
   readonly $$type: '@backstage/RouteRef';
+  /** The route parameters that the bound path must supply. */
   readonly T: TParams;
-}
-
-/** @internal */
-export interface InternalRouteRef<
-  TParams extends AnyRouteRefParams = AnyRouteRefParams,
-> extends RouteRef<TParams> {
-  readonly version: 'v1';
-  getParams(): string[];
-  getDescription(): string;
-
-  alias: string | undefined;
-
-  setId(id: string): void;
-}
-
-/** @internal */
-export function toInternalRouteRef<
-  TParams extends AnyRouteRefParams = AnyRouteRefParams,
->(resource: RouteRef<TParams>): InternalRouteRef<TParams> {
-  const r = resource as InternalRouteRef<TParams>;
-  if (r.$$type !== '@backstage/RouteRef') {
-    throw new Error(`Invalid RouteRef, bad type '${r.$$type}'`);
-  }
-
-  return r;
-}
-
-/** @internal */
-export function isRouteRef(opaque: { $$type: string }): opaque is RouteRef {
-  return opaque.$$type === '@backstage/RouteRef';
-}
-
-/** @internal */
-export class RouteRefImpl implements InternalRouteRef {
-  readonly $$type = '@backstage/RouteRef';
-  readonly version = 'v1';
-  declare readonly T: never;
-
-  #id?: string;
-  readonly #params: string[];
-  readonly #creationSite: string;
-  readonly #alias?: string;
-
-  constructor(
-    readonly params: string[] = [],
-    creationSite: string,
-    alias?: string,
-  ) {
-    this.#params = params;
-    this.#creationSite = creationSite;
-    this.#alias = alias;
-  }
-
-  getParams(): string[] {
-    return this.#params;
-  }
-
-  get alias(): string | undefined {
-    return this.#alias;
-  }
-
-  getDescription(): string {
-    if (this.#id) {
-      return this.#id;
-    }
-    return `created at '${this.#creationSite}'`;
-  }
-
-  get #name() {
-    return this.$$type.slice('@backstage/'.length);
-  }
-
-  setId(id: string): void {
-    if (!id) {
-      throw new Error(`${this.#name} id must be a non-empty string`);
-    }
-    if (this.#id && this.#id !== id) {
-      throw new Error(
-        `${this.#name} was referenced twice as both '${this.#id}' and '${id}'`,
-      );
-    }
-    this.#id = id;
-  }
-
-  toString(): string {
-    return `${this.#name}{${this.getDescription()}}`;
-  }
 }
 
 /**
@@ -127,27 +43,48 @@ export class RouteRefImpl implements InternalRouteRef {
  * @public
  */
 export function createRouteRef<
-  // Params is the type that we care about and the one to be embedded in the route ref.
-  // For example, given the params ['name', 'kind'], Params will be {name: string, kind: string}
-  TParams extends { [param in TParamKeys]: string } | undefined = undefined,
-  TParamKeys extends string = string,
+  // ParamKeys is narrowed to the literal union of param name strings.
+  // Defaulting to never means we get undefined params when the array is empty or omitted.
+  TParamKeys extends string = never,
 >(config?: {
   /** A list of parameter names that the path that this route ref is bound to must contain */
-  readonly params?: string extends TParamKeys
-    ? (keyof TParams)[]
-    : TParamKeys[];
+  readonly params?: TParamKeys[];
 
+  /** An ID of another route ref that this ref is an alias for, used to avoid duplicate route warnings when the same feature is reached through multiple routes. */
   aliasFor?: string;
 }): RouteRef<
-  keyof TParams extends never
-    ? undefined
-    : string extends TParamKeys
-    ? TParams
-    : { [param in TParamKeys]: string }
+  [TParamKeys] extends [never] ? undefined : { [param in TParamKeys]: string }
 > {
-  return new RouteRefImpl(
-    config?.params as string[] | undefined,
-    describeParentCallSite(),
-    config?.aliasFor,
-  ) as RouteRef<any>;
+  const params = (config?.params ?? []) as string[];
+  const creationSite = describeParentCallSite();
+
+  let id: string | undefined = undefined;
+
+  return OpaqueRouteRef.createInstance('v1', {
+    T: undefined as any,
+    getParams() {
+      return params;
+    },
+    getDescription() {
+      if (id) {
+        return id;
+      }
+      return `created at '${creationSite}'`;
+    },
+    alias: config?.aliasFor,
+    setId(newId: string) {
+      if (!newId) {
+        throw new Error(`RouteRef id must be a non-empty string`);
+      }
+      if (id && id !== newId) {
+        throw new Error(
+          `RouteRef was referenced twice as both '${id}' and '${newId}'`,
+        );
+      }
+      id = newId;
+    },
+    toString(): string {
+      return `routeRef{id=${id},at='${creationSite}'}`;
+    },
+  });
 }

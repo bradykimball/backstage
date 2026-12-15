@@ -88,7 +88,7 @@ is offered by each integration.
 To ingest entities from an existing system already tracking software, you can
 also write a _custom processor_ to convert between the existing system and
 Backstage's descriptor format. This is documented in
-[External Integrations](external-integrations.md).
+[External Integrations](external-integrations/index.md).
 
 ### Processor configuration
 
@@ -181,27 +181,41 @@ this remote source, users cannot also register new entities with e.g. the
 [catalog-import](https://github.com/backstage/backstage/tree/master/plugins/catalog-import)
 plugin.
 
-## Clean up orphaned entities
+## Location analysis permissions
 
-In short, entities can become orphaned through multiple means, such as when a catalog-info YAML file is moved from one place to another in the version control system without updating the registration in the catalog. For safety reasons, the default behavior is to just tag the orphaned entities, and keep them around. You can read more about orphaned entities [here](life-of-an-entity.md#orphaning).
+The catalog location analysis endpoint invokes configured location analyzers,
+which may use configured source control integrations and run parts of the
+catalog processing pipeline in dry-run mode. When the permission system is
+enabled, callers must be granted `catalog.location.analyze`.
 
-However, if you do wish to automatically remove the orphaned entities, you can use the following configuration, and everything with an orphaned entity tag will be eventually deleted.
+Analysis may read through configured integrations and the `UrlReaderService`,
+which operate in a service context. Grant the permission to users who should be
+able to inspect those sources, and keep `backend.reading.allow` scoped according
+to the [Backstage threat model](../../overview/threat-model.md#common-backend-configuration).
+
+## Automatic removal of orphaned entities
+
+Entities can become orphaned through multiple means, such as when a catalog-info YAML file is moved from one place to another in the version control system without updating the registration in the catalog. The default behavior is to automatically remove orphaned entities. You can read more about orphaned entities [here](life-of-an-entity.md#orphaning).
+
+However, if you wish to keep orphaned entities, you can use the following configuration, and automatic cleanup will be disabled.
 
 ```yaml
 catalog:
-  orphanStrategy: delete
+  orphanStrategy: keep
 ```
 
-## Clean up entities from orphaned entity providers
+## Automatic removal of entities from orphaned entity providers
 
-By default, if an entity provider which has provided entities to the catalog, is no longer configured, then the entities remain in the catalog until they are manually unregistered.
+By default, if an entity provider which has provided entities to the catalog is no longer configured, then the entities it provided will be automatically removed.
 
-To remove these entities automatically, you can use the following configuration.
+To keep these entities instead, you can use the following configuration.
 
 ```yaml
 catalog:
-  orphanProviderStrategy: delete
+  orphanProviderStrategy: keep
 ```
+
+If you have had providers installed in the past that ingested entities into the catalog that you want to keep, the recommendation is to add the provider back to the catalog. If you don’t want the provider to run, you can schedule it with a very large interval.
 
 ## Processing Interval
 
@@ -232,37 +246,38 @@ Setting this value too low risks exhausting rate limits on external systems that
 are queried by processors, such as version control systems housing catalog-info
 files.
 
-## Stitching strategy
+## Stitching
 
-[Stitching](./life-of-an-entity.md#stitching) finalizes the entity. It can be run in
-two modes:
-
-- `immediate` - performs stitching in-band immediately when needed
-- `deferred` - performs the stitching asynchronously
-
-It can be configured with the `stitchingStrategy` app-config parameter.
-
-```yaml title="app-config.yaml"
-catalog:
-  stitchingStrategy:
-    mode: immediate
-```
-
-For the `deferred` mode you can set up additional parameters to further tune the process,
-by setting the following parameters:
+[Stitching](./life-of-an-entity.md#stitching) finalizes entities asynchronously via a worker queue. You can tune the following parameters under `catalog.stitchingStrategy`:
 
 - `pollingInterval` - the interval between polling for entities that need stitching
-- `stitchTimeout` - the maximum time to wait for an entity to be stitched
+- `stitchTimeout` - the lease duration before unfinished stitching work can be reclaimed
+
+Failed stitch attempts remain queued and are retried. After consecutive failures,
+the lease assigned on acquisition grows quadratically: the configured timeout is
+multiplied by the square of one plus the failure count, capped at one hour before
+adding up to 10% jitter. A configured timeout longer than one hour remains the
+minimum. Initial attempts use the configured timeout without jitter. Process
+restarts or expired leases alone do not increase the failure count.
+
+A new stitch request resets the failure count without shortening an existing
+lease. If it arrives during an attempt, that attempt makes the new request
+eligible when it finishes or fails. Errors continue to be logged; failed work is
+never discarded because of its retry count.
 
 These parameters accept a duration object, similar to the `processingInterval` parameter.
 
 ```yaml title="app-config.yaml"
 catalog:
   stitchingStrategy:
-    mode: deferred
     pollingInterval: { seconds: 1 }
-    stitchTimeout: { minutes: 1 };
+    stitchTimeout: { minutes: 1 }
 ```
+
+Both durations must be greater than zero; invalid values prevent the catalog
+from starting. The defaults are one second between polls and a one-minute lease.
+Lease expiry allows another worker to reclaim unfinished work. It does not
+cancel the original attempt or impose a database query timeout.
 
 ## Subscribing to Catalog Errors
 
@@ -300,7 +315,7 @@ This will log errors with a level of `warn`.
 
 You should now see logs as the catalog emits events. Example:
 
-```
+```log
 [1] 2024-06-07T00:00:28.787Z events warn Policy check failed for user:default/guest; caused by Error: Malformed envelope, /metadata/tags must be array entity=user:default/guest location=file:/Users/foobar/code/backstage-demo-instance/examples/org.yaml
 ```
 
@@ -363,4 +378,83 @@ Now install your module.
 
 ```ts title="packages/backend/src/index.ts"
 backend.add(eventsModuleCatalogErrors);
+```
+
+## OpenAPI and AsyncAPI Placeholder Support
+
+The **OpenAPI Catalog Backend Module** registers a JSON Schema placeholder resolver for the `openapi` (and `asyncapi`) placeholder keys. This enables you to use `$openapi` and `$asyncapi` references in your catalog entities, while having all underlying `$ref` pointers resolved and bundled as part of the schema processing.
+
+### Installation
+
+1. Add the package to your backend:
+
+```bash title="From your Backstage root directory"
+yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-openapi
+```
+
+2. Register the module in your backend:
+
+```ts title="packages/backend/src/index.ts"
+backend.add(import('@backstage/plugin-catalog-backend-module-openapi'));
+```
+
+### Usage
+
+To trigger the `$ref` resolution, use the `$openapi` (or `$asyncapi`) placeholder in your catalog entity definition:
+
+```yaml
+apiVersion: backstage.io/v1alpha1
+kind: API
+metadata:
+  name: example
+  description: Example API
+spec:
+  type: openapi
+  lifecycle: production
+  owner: team
+  definition:
+    $openapi: ./spec/openapi.yaml # by using $openapi Backstage will now resolve all $ref instances
+```
+
+## Backstage OpenAPI Module
+
+As Backstage increasingly uses OpenAPI to define its core APIs (such as the Catalog and Scaffolder), discovering and interacting with these APIs is essential for integrating external tools.
+
+You can install the **Backstage OpenAPI Module** to easily expose the OpenAPI specifications for your Backstage instance plugins directly into the catalog.
+
+### Installation
+
+1. Install the module in your backend:
+
+```bash
+yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-backstage-openapi
+```
+
+2. Register the module in your backend:
+
+```ts title="packages/backend/src/index.ts"
+backend.add(
+  import('@backstage/plugin-catalog-backend-module-backstage-openapi'),
+);
+```
+
+3. Add the configuration to your `app-config.yaml`:
+
+```yaml title="app-config.yaml"
+catalog:
+  providers:
+    backstageOpenapi:
+      plugins:
+        - catalog
+        - scaffolder
+      # Optional configuration:
+      # definitionFormat controls how generated definitions are serialized.
+      # Supported values: 'json' (default) or 'yaml'.
+      # definitionFormat: json
+      # entityOverrides can be used to override parts of the produced entities.
+      # For example, to add a tag to all generated APIs:
+      # entityOverrides:
+      #   metadata:
+      #     tags:
+      #       - from-openapi
 ```

@@ -14,10 +14,8 @@
  * limitations under the License.
  */
 
-import { JsonObject } from '@backstage/types';
 import { ExtensionDefinition } from './createExtension';
 import { ExtensionDataRef, ExtensionDataValue } from './createExtensionDataRef';
-import { ApiHolder, AppNode } from '../apis';
 import { FrontendModule } from './createFrontendModule';
 import { FrontendPlugin } from './createFrontendPlugin';
 
@@ -29,6 +27,8 @@ import { FrontendPlugin } from './createFrontendPlugin';
 export type FeatureFlagConfig = {
   /** Feature flag name */
   name: string;
+  /** Feature flag description */
+  description?: string;
 };
 
 /** @public */
@@ -59,18 +59,6 @@ export type ExtensionDataContainer<UExtensionData extends ExtensionDataRef> =
         : IData
       : never;
   };
-
-/** @public */
-export type ExtensionFactoryMiddleware = (
-  originalFactory: (contextOverrides?: {
-    config?: JsonObject;
-  }) => ExtensionDataContainer<ExtensionDataRef>,
-  context: {
-    node: AppNode;
-    apis: ApiHolder;
-    config?: JsonObject;
-  },
-) => Iterable<ExtensionDataValue<any, any>>;
 
 /** @public  */
 export type FrontendFeature = FrontendPlugin | FrontendModule;

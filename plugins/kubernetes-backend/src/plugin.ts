@@ -18,6 +18,8 @@ import {
   coreServices,
   createBackendPlugin,
 } from '@backstage/backend-plugin-api';
+import { actionsRegistryServiceRef } from '@backstage/backend-plugin-api/alpha';
+import { kubernetesPermissions } from '@backstage/plugin-kubernetes-common';
 import { catalogServiceRef } from '@backstage/plugin-catalog-node';
 
 import {
@@ -36,6 +38,9 @@ import {
   kubernetesObjectsProviderExtensionPoint,
   type KubernetesObjectsProviderExtensionPoint,
   KubernetesObjectsProviderFactory,
+  KubernetesRouterExtensionPoint,
+  kubernetesRouterExtensionPoint,
+  KubernetesRouterFactory,
   type KubernetesServiceLocator,
   kubernetesServiceLocatorExtensionPoint,
   type KubernetesServiceLocatorExtensionPoint,
@@ -43,6 +48,7 @@ import {
 } from '@backstage/plugin-kubernetes-node';
 import { KubernetesRouter } from './service/KubernetesRouter';
 import { KubernetesInitializer } from './service/KubernetesInitializer';
+import { createKubernetesActions } from './actions';
 
 class ObjectsProvider implements KubernetesObjectsProviderExtensionPoint {
   private objectsProvider: KubernetesObjectsProviderFactory | undefined;
@@ -157,6 +163,24 @@ class AuthStrategy implements KubernetesAuthStrategyExtensionPoint {
   }
 }
 
+class CustomRouter implements KubernetesRouterExtensionPoint {
+  private router: KubernetesRouterFactory | undefined;
+
+  getRouter() {
+    return this.router;
+  }
+
+  addRouter(router: KubernetesRouterFactory) {
+    if (this.router) {
+      throw new Error(
+        'Multiple Kubernetes routers is not supported at this time',
+      );
+    }
+
+    this.router = router;
+  }
+}
+
 /**
  * This is the backend plugin that provides the Kubernetes integration.
  * @public
@@ -169,6 +193,7 @@ export const kubernetesPlugin = createBackendPlugin({
     const extPointAuthStrategy = new AuthStrategy();
     const extPointFetcher = new Fetcher();
     const extPointServiceLocator = new ServiceLocator();
+    const extPointRouter = new CustomRouter();
 
     env.registerExtensionPoint(
       kubernetesObjectsProviderExtensionPoint,
@@ -190,6 +215,7 @@ export const kubernetesPlugin = createBackendPlugin({
       kubernetesServiceLocatorExtensionPoint,
       extPointServiceLocator,
     );
+    env.registerExtensionPoint(kubernetesRouterExtensionPoint, extPointRouter);
 
     env.registerInit({
       deps: {
@@ -199,8 +225,11 @@ export const kubernetesPlugin = createBackendPlugin({
         discovery: coreServices.discovery,
         catalog: catalogServiceRef,
         permissions: coreServices.permissions,
+        permissionsRegistry: coreServices.permissionsRegistry,
         auth: coreServices.auth,
         httpAuth: coreServices.httpAuth,
+        auditor: coreServices.auditor,
+        actionsRegistry: actionsRegistryServiceRef,
       },
       async init({
         http,
@@ -209,10 +238,13 @@ export const kubernetesPlugin = createBackendPlugin({
         discovery,
         catalog,
         permissions,
+        permissionsRegistry,
         auth,
         httpAuth,
+        auditor,
+        actionsRegistry,
       }) {
-        // TODO: this could do with a cleanup and push some of this initalization somewhere else
+        // TODO: this could do with a cleanup and push some of this initialization somewhere else
         if (config.has('kubernetes')) {
           const initializer = KubernetesInitializer.create({
             logger,
@@ -242,14 +274,25 @@ export const kubernetesPlugin = createBackendPlugin({
             discovery,
             auth,
             httpAuth,
+            auditor,
             authStrategyMap: Object.fromEntries(authStrategyMap.entries()),
             fetcher,
             clusterSupplier,
             serviceLocator,
             objectsProvider,
+            customRouter: extPointRouter.getRouter(),
           });
 
           http.use(await router.getRouter());
+
+          permissionsRegistry.addPermissions(kubernetesPermissions);
+
+          createKubernetesActions({
+            actionsRegistry,
+            clusterSupplier,
+            objectsProvider,
+            catalog,
+          });
         } else {
           logger.warn(
             'Failed to initialize kubernetes backend: valid kubernetes config is missing',

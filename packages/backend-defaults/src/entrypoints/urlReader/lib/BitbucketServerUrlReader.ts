@@ -23,11 +23,7 @@ import {
   UrlReaderServiceSearchOptions,
   UrlReaderServiceSearchResponse,
 } from '@backstage/backend-plugin-api';
-import {
-  assertError,
-  NotFoundError,
-  NotModifiedError,
-} from '@backstage/errors';
+import { toError, NotFoundError, NotModifiedError } from '@backstage/errors';
 import {
   BitbucketServerIntegration,
   getBitbucketServerDownloadUrl,
@@ -35,7 +31,10 @@ import {
   getBitbucketServerRequestOptions,
   ScmIntegrations,
 } from '@backstage/integration';
-import parseGitUrl from 'git-url-parse';
+// Share the SCM URL guard with the integration package without making it
+// part of that package's public API.
+// eslint-disable-next-line @backstage/no-relative-monorepo-imports
+import { parseGitUrlSafe } from '../../../../../integration/src/parseGitUrlSafe';
 import { trimEnd } from 'lodash';
 import { Minimatch } from 'minimatch';
 import { ReaderFactory, ReadTreeResponseFactory } from './types';
@@ -128,7 +127,7 @@ export class BitbucketServerUrlReader implements UrlReaderService {
     url: string,
     options?: UrlReaderServiceReadTreeOptions,
   ): Promise<UrlReaderServiceReadTreeResponse> {
-    const { filepath } = parseGitUrl(url);
+    const { filepath } = parseGitUrlSafe(url);
 
     const lastCommitShortHash = await this.getLastCommitShortHash(url);
     if (options?.etag && options.etag === lastCommitShortHash) {
@@ -163,7 +162,7 @@ export class BitbucketServerUrlReader implements UrlReaderService {
     url: string,
     options?: UrlReaderServiceSearchOptions,
   ): Promise<UrlReaderServiceSearchResponse> {
-    const { filepath } = parseGitUrl(url);
+    const { filepath } = parseGitUrlSafe(url);
 
     // If it's a direct URL we use readUrl instead
     if (!filepath?.match(/[*?]/)) {
@@ -180,8 +179,8 @@ export class BitbucketServerUrlReader implements UrlReaderService {
           ],
           etag: data.etag ?? '',
         };
-      } catch (error) {
-        assertError(error);
+      } catch (e) {
+        const error = toError(e);
         if (error.name === 'NotFoundError') {
           return {
             files: [],
@@ -226,7 +225,11 @@ export class BitbucketServerUrlReader implements UrlReaderService {
   }
 
   private async getLastCommitShortHash(url: string): Promise<string> {
-    const { name: repoName, owner: project, ref: branch } = parseGitUrl(url);
+    const {
+      name: repoName,
+      owner: project,
+      ref: branch,
+    } = parseGitUrlSafe(url);
 
     // If a branch is provided use that otherwise fall back to the default branch
     const branchParameter = branch

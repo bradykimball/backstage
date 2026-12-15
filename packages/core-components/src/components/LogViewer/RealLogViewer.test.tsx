@@ -75,4 +75,74 @@ describe('RealLogViewer', () => {
 
     expect(copyToClipboard).toHaveBeenCalledWith('Derp');
   });
+
+  it('should render download button when showDownloadButton is true', async () => {
+    const onDownloadLog = jest.fn();
+    const rendered = await renderInTestApp(
+      <RealLogViewer
+        text={testText}
+        showDownloadButton
+        onDownloadLog={onDownloadLog}
+      />,
+    );
+
+    const downloadButton = rendered.getByRole('button', { name: /download/i });
+    expect(downloadButton).toBeInTheDocument();
+
+    await userEvent.click(downloadButton);
+    expect(onDownloadLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('should render copy button and show copy confirmation', async () => {
+    const onCopyLog = jest.fn();
+    const rendered = await renderInTestApp(
+      <RealLogViewer text={testText} onCopyLog={onCopyLog} />,
+    );
+
+    const copyButton = rendered.getByRole('button', {
+      name: /copy logs to clipboard/i,
+    });
+    await userEvent.click(copyButton);
+
+    expect(onCopyLog).toHaveBeenCalledTimes(1);
+    expect(
+      await rendered.findByText('Lines copied to clipboard'),
+    ).toBeInTheDocument();
+  });
+
+  it('should not show copy confirmation when copying fails', async () => {
+    const onCopyLog = jest.fn().mockRejectedValue(new Error('Copy failed'));
+    const rendered = await renderInTestApp(
+      <RealLogViewer text={testText} onCopyLog={onCopyLog} />,
+    );
+
+    await userEvent.click(
+      rendered.getByRole('button', { name: /copy logs to clipboard/i }),
+    );
+
+    expect(onCopyLog).toHaveBeenCalledTimes(1);
+    expect(
+      rendered.queryByText('Lines copied to clipboard'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('should not render download button when showDownloadButton is false', async () => {
+    const rendered = await renderInTestApp(
+      <RealLogViewer text={testText} showDownloadButton={false} />,
+    );
+
+    const downloadButton = rendered.queryByRole('button', {
+      name: /download/i,
+    });
+    expect(downloadButton).not.toBeInTheDocument();
+  });
+
+  it('should not render download button by default', async () => {
+    const rendered = await renderInTestApp(<RealLogViewer text={testText} />);
+
+    const downloadButton = rendered.queryByRole('button', {
+      name: /download/i,
+    });
+    expect(downloadButton).not.toBeInTheDocument();
+  });
 });

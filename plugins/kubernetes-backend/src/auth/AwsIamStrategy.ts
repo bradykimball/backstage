@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
-import { SignatureV4 } from '@aws-sdk/signature-v4';
+import { SignatureV4 } from '@smithy/signature-v4';
 import { Sha256 } from '@aws-crypto/sha256-js';
 import {
   AwsCredentialsManager,
@@ -22,6 +22,7 @@ import {
 } from '@backstage/integration-aws-node';
 import { Config } from '@backstage/config';
 import {
+  ANNOTATION_KUBERNETES_AWS_ACCOUNT_ID,
   ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE,
   ANNOTATION_KUBERNETES_AWS_CLUSTER_ID,
   ANNOTATION_KUBERNETES_AWS_EXTERNAL_ID,
@@ -64,8 +65,14 @@ export class AwsIamStrategy implements AuthenticationStrategy {
       token: await this.getBearerToken(
         clusterDetails.authMetadata[ANNOTATION_KUBERNETES_AWS_CLUSTER_ID] ??
           clusterDetails.name,
-        clusterDetails.authMetadata[ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE],
-        clusterDetails.authMetadata[ANNOTATION_KUBERNETES_AWS_EXTERNAL_ID],
+        {
+          accountId:
+            clusterDetails.authMetadata[ANNOTATION_KUBERNETES_AWS_ACCOUNT_ID],
+          assumeRole:
+            clusterDetails.authMetadata[ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE],
+          externalId:
+            clusterDetails.authMetadata[ANNOTATION_KUBERNETES_AWS_EXTERNAL_ID],
+        },
       ),
     };
   }
@@ -76,25 +83,53 @@ export class AwsIamStrategy implements AuthenticationStrategy {
 
   private async getBearerToken(
     clusterId: string,
-    assumeRole?: string,
-    externalId?: string,
+    options: {
+      accountId?: string;
+      assumeRole?: string;
+      externalId?: string;
+    },
   ): Promise<string> {
+    const { accountId, assumeRole, externalId } = options;
     const region = process.env.AWS_REGION ?? defaultRegion;
 
-    let credentials = (await this.credsManager.getCredentialProvider())
-      .sdkCredentialProvider;
-    if (assumeRole) {
-      credentials = fromTemporaryCredentials({
-        masterCredentials: credentials,
-        clientConfig: {
-          region,
-        },
-        params: {
-          RoleArn: assumeRole,
-          ExternalId: externalId,
-        },
-      });
+    let masterCredentials;
+    if (accountId) {
+      // An explicit account ID takes precedence over the assume-role ARN's account.
+      masterCredentials = (
+        await this.credsManager.getCredentialProvider({ accountId })
+      ).sdkCredentialProvider;
+    } else if (assumeRole) {
+      try {
+        masterCredentials = (
+          await this.credsManager.getCredentialProvider({ arn: assumeRole })
+        ).sdkCredentialProvider;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          !error.message.includes('There is no AWS integration that matches')
+        ) {
+          throw error;
+        }
+        masterCredentials = (await this.credsManager.getCredentialProvider())
+          .sdkCredentialProvider;
+      }
+    } else {
+      masterCredentials = (await this.credsManager.getCredentialProvider())
+        .sdkCredentialProvider;
     }
+
+    const credentials = assumeRole
+      ? fromTemporaryCredentials({
+          masterCredentials,
+          clientConfig: {
+            region,
+          },
+          params: {
+            RoleArn: assumeRole,
+            ExternalId: externalId,
+          },
+        })
+      : masterCredentials;
 
     const signer = new SignatureV4({
       credentials,

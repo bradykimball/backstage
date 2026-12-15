@@ -16,9 +16,12 @@
 
 import {
   LoggerService,
+  HttpAuthService,
+  PermissionsService,
   RootConfigService,
   SchedulerService,
 } from '@backstage/backend-plugin-api';
+import { MetricsService } from '@backstage/backend-plugin-api/alpha';
 import { stringifyError } from '@backstage/errors';
 import {
   EntityProvider,
@@ -55,6 +58,9 @@ export class WrapperProviders {
       scheduler: SchedulerService;
       applyDatabaseMigrations?: typeof applyDatabaseMigrations;
       events: EventsService;
+      metrics: MetricsService;
+      permissions: PermissionsService;
+      httpAuth: HttpAuthService;
     },
   ) {}
 
@@ -79,6 +85,8 @@ export class WrapperProviders {
     return new IncrementalProviderRouter(
       new IncrementalIngestionDatabaseManager({ client: this.options.client }),
       this.options.logger,
+      this.options.permissions,
+      this.options.httpAuth,
     ).createRouter();
   }
 
@@ -117,6 +125,7 @@ export class WrapperProviders {
         provider,
         restLength,
         connection,
+        metrics: this.options.metrics,
       });
 
       let frequency = Duration.isDuration(burstInterval)

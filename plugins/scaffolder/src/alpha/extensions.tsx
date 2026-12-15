@@ -15,23 +15,34 @@
  */
 
 import {
-  compatWrapper,
-  convertLegacyRouteRef,
-} from '@backstage/core-compat-api';
-import {
   ApiBlueprint,
   createExtensionInput,
   discoveryApiRef,
   fetchApiRef,
   identityApiRef,
-  NavItemBlueprint,
   PageBlueprint,
+  SubPageBlueprint,
 } from '@backstage/frontend-plugin-api';
+import { z } from 'zod/v4';
+import {
+  createZodV4FilterPredicateSchema,
+  filterPredicateToFilterFunction,
+} from '@backstage/filter-predicates';
 import { rootRouteRef } from '../routes';
 import CreateComponentIcon from '@material-ui/icons/AddCircleOutline';
-import { FormFieldBlueprint } from '@backstage/plugin-scaffolder-react/alpha';
+import {
+  FormFieldBlueprint,
+  formFieldsApiRef,
+  ScaffolderTemplateFilterBlueprint,
+  scaffolderTemplateOutputsComponentRef,
+  scaffolderTemplateOutputTemplateRefsRef,
+} from '@backstage/plugin-scaffolder-react/alpha';
 import { scmIntegrationsApiRef } from '@backstage/integration-react';
-import { scaffolderApiRef } from '@backstage/plugin-scaffolder-react';
+import { HomePageWidgetBlueprint } from '@backstage/plugin-home-react/alpha';
+import {
+  scaffolderApiRef,
+  TemplateGroupFilter,
+} from '@backstage/plugin-scaffolder-react';
 import { ScaffolderClient } from '../api';
 
 export const scaffolderPage = PageBlueprint.makeWithOverrides({
@@ -40,28 +51,148 @@ export const scaffolderPage = PageBlueprint.makeWithOverrides({
       FormFieldBlueprint.dataRefs.formFieldLoader,
     ]),
   },
-  factory(originalFactory, { inputs }) {
-    const formFieldLoaders = inputs.formFields.map(i =>
-      i.get(FormFieldBlueprint.dataRefs.formFieldLoader),
-    );
+  factory(originalFactory) {
     return originalFactory({
-      routeRef: convertLegacyRouteRef(rootRouteRef),
+      routeRef: rootRouteRef,
       path: '/create',
-      loader: () =>
-        import('../components/Router/Router').then(m =>
-          compatWrapper(
-            <m.InternalRouter formFieldLoaders={formFieldLoaders} />,
-          ),
-        ),
+      title: 'Create',
+      icon: <CreateComponentIcon fontSize="inherit" />,
     });
   },
 });
 
-export const scaffolderNavItem = NavItemBlueprint.make({
+export const scaffolderTemplatesSubPage = SubPageBlueprint.makeWithOverrides({
+  name: 'templates',
+  inputs: {
+    templateFilter: createExtensionInput(
+      [ScaffolderTemplateFilterBlueprint.dataRefs.useTemplateFilter],
+      { singleton: true, optional: true },
+    ),
+  },
+  configSchema: {
+    enableBackstageUi: z.boolean().optional().default(false),
+    groups: z
+      .array(
+        z.object({
+          title: z.string(),
+          filter: createZodV4FilterPredicateSchema(),
+        }),
+      )
+      .optional(),
+    templateFilter: createZodV4FilterPredicateSchema().optional(),
+  },
+  factory(originalFactory, { apis, config, inputs }) {
+    const formFieldsApi = apis.get(formFieldsApiRef);
+
+    const groups: TemplateGroupFilter[] | undefined = config.groups?.map(
+      group => ({
+        title: group.title,
+        filter: filterPredicateToFilterFunction(group.filter),
+      }),
+    );
+    const templateFilter =
+      config.templateFilter === undefined
+        ? undefined
+        : filterPredicateToFilterFunction(config.templateFilter);
+    const useTemplateFilter = inputs.templateFilter?.get(
+      ScaffolderTemplateFilterBlueprint.dataRefs.useTemplateFilter,
+    );
+
+    return originalFactory({
+      path: 'templates',
+      title: 'Templates',
+      loader: async () => {
+        const formFields = (await formFieldsApi?.loadFormFields()) ?? [];
+
+        return import('./components/TemplatesSubPage').then(m => (
+          <m.TemplatesSubPage
+            formFields={formFields}
+            groups={groups}
+            templateFilter={templateFilter}
+            useTemplateFilter={useTemplateFilter}
+            formProps={{
+              EXPERIMENTAL_theme: config.enableBackstageUi ? 'bui' : 'mui',
+            }}
+          />
+        ));
+      },
+    });
+  },
+});
+
+export const scaffolderTasksSubPage = SubPageBlueprint.makeWithOverrides({
+  name: 'tasks',
+  inputs: {
+    templateOutputsComponents: createExtensionInput(
+      [
+        scaffolderTemplateOutputsComponentRef,
+        scaffolderTemplateOutputTemplateRefsRef,
+      ],
+      { optional: true },
+    ),
+  },
+  factory(originalFactory, { inputs }) {
+    return originalFactory({
+      path: 'tasks',
+      title: 'Tasks',
+      loader: async () => {
+        const templateOutputsComponents = inputs.templateOutputsComponents?.map(
+          input => ({
+            component: input.get(scaffolderTemplateOutputsComponentRef),
+            templateRefs: input.get(scaffolderTemplateOutputTemplateRefsRef),
+          }),
+        );
+        return import('./components/TasksSubPage').then(m => (
+          <m.TasksSubPage
+            templateOutputsComponents={templateOutputsComponents}
+          />
+        ));
+      },
+    });
+  },
+});
+
+export const scaffolderActionsSubPage = SubPageBlueprint.make({
+  name: 'actions',
   params: {
-    routeRef: convertLegacyRouteRef(rootRouteRef),
-    title: 'Create...',
-    icon: CreateComponentIcon,
+    path: 'actions',
+    title: 'Actions',
+    loader: () =>
+      Promise.all([
+        import('../components/ActionsPage'),
+        import('@backstage/core-components'),
+      ]).then(([m, { Content }]) => (
+        <Content>
+          <m.ActionPageContent />
+        </Content>
+      )),
+  },
+});
+
+export const scaffolderEditorSubPage = SubPageBlueprint.make({
+  name: 'editor',
+  params: {
+    path: 'edit',
+    title: 'Template Editor',
+    loader: () =>
+      import('./components/EditorSubPage').then(m => <m.EditorSubPage />),
+  },
+});
+
+export const scaffolderTemplatingExtensionsSubPage = SubPageBlueprint.make({
+  name: 'templating-extensions',
+  params: {
+    path: 'templating-extensions',
+    title: 'Templating Extensions',
+    loader: () =>
+      Promise.all([
+        import('../components/TemplatingExtensionsPage'),
+        import('@backstage/core-components'),
+      ]).then(([m, { Content }]) => (
+        <Content>
+          <m.TemplatingExtensionsPageContent linkLocal />
+        </Content>
+      )),
   },
 });
 
@@ -133,6 +264,14 @@ export const repoBranchPickerFormField = FormFieldBlueprint.make({
   },
 });
 
+export const repoOwnerPickerFormField = FormFieldBlueprint.make({
+  name: 'repo-owner-picker',
+  params: {
+    field: () =>
+      import('./fields/RepoOwnerPicker').then(m => m.RepoOwnerPicker),
+  },
+});
+
 export const scaffolderApi = ApiBlueprint.make({
   params: defineParams =>
     defineParams({
@@ -152,3 +291,27 @@ export const scaffolderApi = ApiBlueprint.make({
         }),
     }),
 });
+
+export const scaffolderFeaturedTemplatesWidget =
+  HomePageWidgetBlueprint.makeWithOverrides({
+    name: 'featured-templates',
+    configSchema: {
+      title: z.string().default('Featured Templates'),
+      tag: z.string().default('featured'),
+    },
+    factory(originalFactory, { config }) {
+      return originalFactory({
+        name: 'HomePageFeaturedTemplates',
+        title: config.title,
+        components: () =>
+          import('./components/HomePageFeaturedTemplates').then(m => ({
+            Content: m.HomePageFeaturedTemplates,
+          })),
+        componentProps: { tag: config.tag },
+        layout: {
+          width: { defaultColumns: 6, minColumns: 2 },
+          height: { defaultRows: 6, minRows: 5 },
+        },
+      });
+    },
+  });

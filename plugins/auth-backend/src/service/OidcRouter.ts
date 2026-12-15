@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import Router from 'express-promise-router';
-import { OidcService } from './OidcService';
+import { OidcService, OidcClientCredentials } from './OidcService';
 import { AuthenticationError, isError } from '@backstage/errors';
 import {
   AuthService,
@@ -25,7 +25,87 @@ import {
 import { TokenIssuer } from '../identity/types';
 import { UserInfoDatabase } from '../database/UserInfoDatabase';
 import { OidcDatabase } from '../database/OidcDatabase';
+import { OfflineAccessService } from './OfflineAccessService';
 import { json } from 'express';
+import { z } from 'zod/v4';
+import { fromZodError } from 'zod-validation-error/v4';
+import { OidcError } from './OidcError';
+
+function ensureTrailingSlash(url: string): string {
+  return url.endsWith('/') ? url : `${url}/`;
+}
+
+const authorizeQuerySchema = z.object({
+  client_id: z.string().min(1),
+  redirect_uri: z.string().url(),
+  response_type: z.string().min(1),
+  scope: z.string().optional(),
+  state: z.string().optional(),
+  nonce: z.string().optional(),
+  code_challenge: z.string().optional(),
+  code_challenge_method: z.string().optional(),
+});
+
+const sessionIdParamSchema = z.object({
+  sessionId: z.string().min(1),
+});
+
+const tokenRequestBodySchema = z.object({
+  grant_type: z.string().min(1),
+  code: z.string().optional(),
+  redirect_uri: z.string().url().optional(),
+  code_verifier: z.string().optional(),
+  refresh_token: z.string().optional(),
+  client_id: z.string().optional(),
+  client_secret: z.string().optional(),
+});
+
+const revokeRequestBodySchema = z.object({
+  token: z.string().min(1),
+  token_type_hint: z.string().optional(),
+  client_id: z.string().optional(),
+  client_secret: z.string().optional(),
+});
+
+function validateRequest<T>(schema: z.ZodSchema<T>, data: unknown): T {
+  const parseResult = schema.safeParse(data);
+  if (!parseResult.success) {
+    const errorMessage = fromZodError(parseResult.error).message;
+    throw new OidcError('invalid_request', errorMessage, 400);
+  }
+  return parseResult.data;
+}
+
+function parseClientCredentials(opts: {
+  req: { headers: { authorization?: string } };
+  bodyClientId?: string;
+  bodyClientSecret?: string;
+}): Partial<OidcClientCredentials> {
+  const { req, bodyClientId, bodyClientSecret } = opts;
+
+  const basicAuth = req.headers.authorization?.match(/^Basic[ ]+([^\s]+)$/i);
+  if (basicAuth) {
+    try {
+      const decoded = Buffer.from(basicAuth[1], 'base64').toString('utf8');
+      const idx = decoded.indexOf(':');
+      if (idx >= 0) {
+        const clientId = decodeURIComponent(
+          decoded.slice(0, idx).replace(/\+/g, ' '),
+        );
+        const clientSecret = decodeURIComponent(
+          decoded.slice(idx + 1).replace(/\+/g, ' '),
+        );
+        if (clientId) {
+          return { clientId, clientSecret };
+        }
+      }
+    } catch {
+      // Fall back to credentials from the request body.
+    }
+  }
+
+  return { clientId: bodyClientId, clientSecret: bodyClientSecret };
+}
 
 export class OidcRouter {
   private readonly oidc: OidcService;
@@ -33,7 +113,7 @@ export class OidcRouter {
   private readonly auth: AuthService;
   private readonly appUrl: string;
   private readonly httpAuth: HttpAuthService;
-  private readonly config: RootConfigService;
+  private readonly baseUrl: string;
 
   private constructor(
     oidc: OidcService,
@@ -41,14 +121,14 @@ export class OidcRouter {
     auth: AuthService,
     appUrl: string,
     httpAuth: HttpAuthService,
-    config: RootConfigService,
+    baseUrl: string,
   ) {
     this.oidc = oidc;
     this.logger = logger;
     this.auth = auth;
     this.appUrl = appUrl;
     this.httpAuth = httpAuth;
-    this.config = config;
+    this.baseUrl = baseUrl;
   }
 
   static create(options: {
@@ -61,6 +141,7 @@ export class OidcRouter {
     oidc: OidcDatabase;
     httpAuth: HttpAuthService;
     config: RootConfigService;
+    offlineAccess?: OfflineAccessService;
   }) {
     return new OidcRouter(
       OidcService.create(options),
@@ -68,7 +149,7 @@ export class OidcRouter {
       options.auth,
       options.appUrl,
       options.httpAuth,
-      options.config,
+      options.baseUrl,
     );
   }
 
@@ -76,6 +157,8 @@ export class OidcRouter {
     const router = Router();
 
     router.use(json());
+
+    const cimdEnabled = this.oidc.isCimdEnabled();
 
     // OpenID Provider Configuration endpoint
     // https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig
@@ -90,6 +173,28 @@ export class OidcRouter {
     router.get('/.well-known/jwks.json', async (_req, res) => {
       const { keys } = await this.oidc.listPublicKeys();
       res.json({ keys });
+    });
+
+    // CIMD metadata endpoint for the Backstage CLI
+    // Automatically available when CIMD is enabled
+    router.get('/.well-known/oauth-client/cli.json', (_req, res) => {
+      if (!cimdEnabled) {
+        res.status(404).json({
+          error: 'not_found',
+          error_description: 'Client ID metadata documents not enabled',
+        });
+        return;
+      }
+
+      res.json({
+        client_id: `${this.baseUrl}/.well-known/oauth-client/cli.json`,
+        client_name: 'Backstage CLI',
+        redirect_uris: ['http://127.0.0.1:8055/callback'],
+        response_types: ['code'],
+        grant_types: ['authorization_code'],
+        token_endpoint_auth_method: 'none',
+        scope: 'openid offline_access',
+      });
     });
 
     // UserInfo endpoint
@@ -112,17 +217,12 @@ export class OidcRouter {
       res.json(userInfo);
     });
 
-    if (
-      this.config.getOptionalBoolean(
-        'auth.experimentalDynamicClientRegistration.enabled',
-      )
-    ) {
+    if (cimdEnabled || this.oidc.hasStaticClients()) {
       // Authorization endpoint
       // https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest
       // Handles the initial authorization request from the client, validates parameters,
       // and redirects to the Authorization Session page for user approval
       router.get('/v1/authorize', async (req, res) => {
-        // todo(blam): maybe add zod types for validating input
         const {
           client_id: clientId,
           redirect_uri: redirectUri,
@@ -132,27 +232,18 @@ export class OidcRouter {
           nonce,
           code_challenge: codeChallenge,
           code_challenge_method: codeChallengeMethod,
-        } = req.query;
-
-        if (!clientId || !redirectUri || !responseType) {
-          this.logger.error(`Failed to authorize: Missing required parameters`);
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description:
-              'Missing required parameters: client_id, redirect_uri, response_type',
-          });
-        }
+        } = validateRequest(authorizeQuerySchema, req.query);
 
         try {
           const result = await this.oidc.createAuthorizationSession({
-            clientId: clientId as string,
-            redirectUri: redirectUri as string,
-            responseType: responseType as string,
-            scope: scope as string | undefined,
-            state: state as string | undefined,
-            nonce: nonce as string | undefined,
-            codeChallenge: codeChallenge as string | undefined,
-            codeChallengeMethod: codeChallengeMethod as string | undefined,
+            clientId,
+            redirectUri,
+            responseType,
+            scope,
+            state,
+            nonce,
+            codeChallenge,
+            codeChallengeMethod,
           });
 
           // todo(blam): maybe this URL could be overridable by config if
@@ -165,36 +256,29 @@ export class OidcRouter {
 
           return res.redirect(authSessionRedirectUrl.toString());
         } catch (error) {
-          const errorParams = new URLSearchParams();
-          errorParams.append(
-            'error',
-            isError(error) ? error.name : 'server_error',
-          );
-          errorParams.append(
-            'error_description',
-            isError(error) ? error.message : 'Unknown error',
-          );
-          if (state) {
-            errorParams.append('state', state as string);
-          }
+          if (OidcError.isOidcError(error)) {
+            const errorParams = new URLSearchParams();
+            errorParams.append('error', error.body.error);
+            errorParams.append(
+              'error_description',
+              error.body.error_description,
+            );
+            if (state) {
+              errorParams.append('state', state);
+            }
 
-          const redirectUrl = new URL(redirectUri as string);
-          redirectUrl.search = errorParams.toString();
-          return res.redirect(redirectUrl.toString());
+            const redirectUrl = new URL(redirectUri);
+            redirectUrl.search = errorParams.toString();
+            return res.redirect(redirectUrl.toString());
+          }
+          throw error;
         }
       });
 
       // Authorization Session request details endpoint
       // Returns Authorization Session request details for the frontend
       router.get('/v1/sessions/:sessionId', async (req, res) => {
-        const { sessionId } = req.params;
-
-        if (!sessionId) {
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description: 'Missing Authorization Session ID',
-          });
-        }
+        const { sessionId } = validateRequest(sessionIdParamSchema, req.params);
 
         try {
           const session = await this.oidc.getAuthorizationSession({
@@ -203,43 +287,30 @@ export class OidcRouter {
 
           return res.json({
             id: session.id,
+            clientId: session.clientId,
             clientName: session.clientName,
             scope: session.scope,
             redirectUri: session.redirectUri,
           });
         } catch (error) {
-          const description = isError(error) ? error.message : 'Unknown error';
-          this.logger.error(
-            `Failed to get authorization session: ${description}`,
-            error,
-          );
-          return res.status(404).json({
-            error: 'not_found',
-            error_description: description,
-          });
+          throw OidcError.fromError(error);
         }
       });
 
       // Authorization Session approval endpoint
       // Handles user approval of Authorization Session requests and generates authorization codes
       router.post('/v1/sessions/:sessionId/approve', async (req, res) => {
-        const { sessionId } = req.params;
-
-        if (!sessionId) {
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description: 'Missing authorization session ID',
-          });
-        }
+        const { sessionId } = validateRequest(sessionIdParamSchema, req.params);
 
         try {
           const httpCredentials = await this.httpAuth.credentials(req);
 
           if (!this.auth.isPrincipal(httpCredentials, 'user')) {
-            return res.status(401).json({
-              error: 'unauthorized',
-              error_description: 'Authentication required',
-            });
+            throw new OidcError(
+              'access_denied',
+              'Authentication required',
+              403,
+            );
           }
 
           const { userEntityRef } = httpCredentials.principal;
@@ -253,37 +324,19 @@ export class OidcRouter {
             redirectUrl: result.redirectUrl,
           });
         } catch (error) {
-          const description = isError(error) ? error.message : 'Unknown error';
-          this.logger.error(
-            `Failed to approve authorization session: ${description}`,
-            error,
-          );
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description: description,
-          });
+          throw OidcError.fromError(error);
         }
       });
 
       // Authorization Session rejection endpoint
       // Handles user rejection of Authorization Session requests and redirects with error
       router.post('/v1/sessions/:sessionId/reject', async (req, res) => {
-        const { sessionId } = req.params;
-
-        if (!sessionId) {
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description: 'Missing authorization session ID',
-          });
-        }
+        const { sessionId } = validateRequest(sessionIdParamSchema, req.params);
 
         const httpCredentials = await this.httpAuth.credentials(req);
 
         if (!this.auth.isPrincipal(httpCredentials, 'user')) {
-          return res.status(401).json({
-            error: 'unauthorized',
-            error_description: 'Authentication required',
-          });
+          throw new OidcError('access_denied', 'Authentication required', 403);
         }
 
         const { userEntityRef } = httpCredentials.principal;
@@ -311,138 +364,180 @@ export class OidcRouter {
             redirectUrl: redirectUrl.toString(),
           });
         } catch (error) {
-          const description = isError(error) ? error.message : 'Unknown error';
-          this.logger.error(
-            `Failed to reject authorization session: ${description}`,
-            error,
-          );
-
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description: description,
-          });
+          throw OidcError.fromError(error);
         }
       });
 
       // Token endpoint
       // https://openid.net/specs/openid-connect-core-1_0.html#TokenRequest
       // Exchanges authorization codes for access tokens and ID tokens
+      // Also handles refresh token grant type
       router.post('/v1/token', async (req, res) => {
-        // todo(blam): maybe add zod types for validating input
         const {
           grant_type: grantType,
           code,
           redirect_uri: redirectUri,
           code_verifier: codeVerifier,
-        } = req.body;
-
-        if (!grantType || !code || !redirectUri) {
-          this.logger.error(
-            `Failed to exchange code for token: Missing required parameters`,
-          );
-          return res.status(400).json({
-            error: 'invalid_request',
-            error_description: 'Missing required parameters',
-          });
-        }
+          refresh_token: refreshToken,
+          client_id: bodyClientId,
+          client_secret: bodyClientSecret,
+        } = validateRequest(tokenRequestBodySchema, req.body);
 
         try {
-          const result = await this.oidc.exchangeCodeForToken({
-            code,
-            redirectUri,
-            codeVerifier,
-            grantType,
+          const { clientId, clientSecret } = parseClientCredentials({
+            req,
+            bodyClientId,
+            bodyClientSecret,
           });
-
-          return res.json({
-            access_token: result.accessToken,
-            token_type: result.tokenType,
-            expires_in: result.expiresIn,
-            id_token: result.idToken,
-            scope: result.scope,
-          });
-        } catch (error) {
-          const description = isError(error) ? error.message : 'Unknown error';
-          this.logger.error(
-            `Failed to exchange code for token: ${description}`,
-            error,
-          );
-
-          if (isError(error)) {
-            if (error.name === 'AuthenticationError') {
-              return res.status(401).json({
-                error: 'invalid_client',
-                error_description: error.message,
-              });
+          let authenticatedClientId: string | undefined;
+          if (clientSecret) {
+            if (
+              !clientId ||
+              !(await this.oidc.verifyClientCredentials({
+                clientId,
+                clientSecret,
+              }))
+            ) {
+              throw new OidcError(
+                'invalid_client',
+                'Invalid client credentials',
+                401,
+              );
             }
-            if (error.name === 'InputError') {
-              return res.status(400).json({
-                error: 'invalid_request',
-                error_description: error.message,
-              });
-            }
+            authenticatedClientId = clientId;
+          } else if (
+            req.headers.authorization?.match(/^Basic[ ]+/i) &&
+            !clientId
+          ) {
+            throw new OidcError(
+              'invalid_client',
+              'Invalid client credentials',
+              401,
+            );
           }
 
-          return res.status(500).json({
-            error: 'server_error',
-            error_description: description,
-          });
+          // Handle authorization_code grant type
+          if (grantType === 'authorization_code') {
+            if (!code || !redirectUri) {
+              throw new OidcError(
+                'invalid_request',
+                'Missing code or redirect_uri parameters for authorization_code grant',
+                400,
+              );
+            }
+
+            const result = await this.oidc.exchangeCodeForToken({
+              clientId: authenticatedClientId ?? clientId,
+              code,
+              redirectUri,
+              codeVerifier,
+              grantType,
+              authenticatedClientId,
+            });
+
+            return res.json({
+              access_token: result.accessToken,
+              token_type: result.tokenType,
+              expires_in: result.expiresIn,
+              id_token: result.idToken,
+              scope: result.scope,
+              ...(result.refreshToken && {
+                refresh_token: result.refreshToken,
+              }),
+            });
+          }
+
+          // Handle refresh_token grant type
+          if (grantType === 'refresh_token') {
+            if (!refreshToken) {
+              throw new OidcError(
+                'invalid_request',
+                'Missing refresh_token parameter for refresh_token grant',
+                400,
+              );
+            }
+
+            const result = await this.oidc.refreshAccessToken({
+              refreshToken,
+              clientId: authenticatedClientId ?? clientId,
+              authenticatedClientId,
+            });
+
+            return res.json({
+              access_token: result.accessToken,
+              token_type: result.tokenType,
+              expires_in: result.expiresIn,
+              refresh_token: result.refreshToken,
+            });
+          }
+
+          // Unsupported grant type
+          throw new OidcError(
+            'unsupported_grant_type',
+            `Grant type ${grantType} is not supported`,
+            400,
+          );
+        } catch (error) {
+          // Invalid auth codes and refresh tokens should be invalid_grant, not invalid_client.
+          if (isError(error) && error.name === 'AuthenticationError') {
+            throw new OidcError('invalid_grant', error.message, 400, error);
+          }
+          throw OidcError.fromError(error);
         }
       });
 
-      // Dynamic Client Registration endpoint
-      // https://openid.net/specs/openid-connect-registration-1_0.html#ClientRegistration
-      // Allows clients to register themselves dynamically with the provider
-      router.post('/v1/register', async (req, res) => {
-        // todo(blam): maybe add zod types for validating input
-        const {
-          client_name: clientName,
-          redirect_uris: redirectUris,
-          response_types: responseTypes,
-          grant_types: grantTypes,
-          scope,
-        } = req.body;
-
-        if (!redirectUris?.length) {
-          res.status(400).json({
-            error: 'invalid_request',
-            error_description: 'redirect_uris is required',
-          });
-          return;
-        }
-
+      // Token Revocation endpoint (RFC 7009-like)
+      // Confidential clients must authenticate with their client secret.
+      // Public clients identify themselves with their client ID.
+      router.post('/v1/revoke', async (req, res) => {
         try {
-          const client = await this.oidc.registerClient({
-            clientName,
-            redirectUris,
-            responseTypes,
-            grantTypes,
-            scope,
+          const {
+            token,
+            client_id: bodyClientId,
+            client_secret: bodyClientSecret,
+          } = validateRequest(revokeRequestBodySchema, req.body ?? {});
+
+          const { clientId, clientSecret } = parseClientCredentials({
+            req,
+            bodyClientId,
+            bodyClientSecret,
           });
 
-          res.status(201).json({
-            client_id: client.clientId,
-            redirect_uris: client.redirectUris,
-            client_secret: client.clientSecret,
+          if (!clientId) {
+            throw new OidcError(
+              'invalid_client',
+              'Client authentication required',
+              401,
+            );
+          }
+
+          const isValidClient = await this.oidc.verifyRevocationClient({
+            clientId,
+            clientSecret,
           });
+          if (!isValidClient) {
+            throw new OidcError(
+              'invalid_client',
+              'Invalid client credentials',
+              401,
+            );
+          }
+
+          try {
+            await this.oidc.revokeRefreshToken(token);
+          } catch (e) {
+            this.logger.error('Failed to revoke token', e);
+          }
+
+          return res.status(200).send('');
         } catch (e) {
-          const description = isError(e) ? e.message : 'Unknown error';
-          this.logger.error(`Failed to register client: ${description}`, e);
-
-          res.status(500).json({
-            error: 'server_error',
-            error_description: `Failed to register client: ${description}`,
-          });
+          throw OidcError.fromError(e);
         }
       });
     }
 
+    router.use(OidcError.middleware(this.logger));
+
     return router;
   }
-}
-function ensureTrailingSlash(appUrl: string): string | URL | undefined {
-  if (appUrl.endsWith('/')) {
-    return appUrl;
-  }
-  return `${appUrl}/`;
 }

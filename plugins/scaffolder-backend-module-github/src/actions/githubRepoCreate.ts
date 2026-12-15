@@ -38,8 +38,10 @@ import { examples } from './githubRepoCreate.examples';
 export function createGithubRepoCreateAction(options: {
   integrations: ScmIntegrationRegistry;
   githubCredentialsProvider?: GithubCredentialsProvider;
+  requireScmUserCredentials?: boolean;
 }) {
-  const { integrations, githubCredentialsProvider } = options;
+  const { integrations, githubCredentialsProvider, requireScmUserCredentials } =
+    options;
 
   return createTemplateAction({
     id: 'github:repo:create',
@@ -47,41 +49,32 @@ export function createGithubRepoCreateAction(options: {
     examples,
     schema: {
       input: {
-        repoUrl: inputProps.repoUrl,
-        description: inputProps.description,
-        homepage: inputProps.homepage,
         access: inputProps.access,
-        requireCodeOwnerReviews: inputProps.requireCodeOwnerReviews,
-        bypassPullRequestAllowances: inputProps.bypassPullRequestAllowances,
-        requiredApprovingReviewCount: inputProps.requiredApprovingReviewCount,
-        restrictions: inputProps.restrictions,
-        requiredStatusCheckContexts: inputProps.requiredStatusCheckContexts,
-        requireBranchesToBeUpToDate: inputProps.requireBranchesToBeUpToDate,
-        requiredConversationResolution:
-          inputProps.requiredConversationResolution,
-        repoVisibility: inputProps.repoVisibility,
-        deleteBranchOnMerge: inputProps.deleteBranchOnMerge,
-        allowMergeCommit: inputProps.allowMergeCommit,
-        allowSquashMerge: inputProps.allowSquashMerge,
-        squashMergeCommitTitle: inputProps.squashMergeCommitTitle,
-        squashMergeCommitMessage: inputProps.squashMergeCommitMessage,
-        allowRebaseMerge: inputProps.allowRebaseMerge,
         allowAutoMerge: inputProps.allowAutoMerge,
+        allowMergeCommit: inputProps.allowMergeCommit,
+        allowRebaseMerge: inputProps.allowRebaseMerge,
+        allowSquashMerge: inputProps.allowSquashMerge,
         allowUpdateBranch: inputProps.allowUpdateBranch,
+        autoInit: inputProps.autoInit,
         collaborators: inputProps.collaborators,
+        customProperties: inputProps.customProperties,
+        deleteBranchOnMerge: inputProps.deleteBranchOnMerge,
+        description: inputProps.description,
+        hasIssues: inputProps.hasIssues,
         hasProjects: inputProps.hasProjects,
         hasWiki: inputProps.hasWiki,
-        hasIssues: inputProps.hasIssues,
+        homepage: inputProps.homepage,
+        oidcCustomization: inputProps.oidcCustomization,
+        repoUrl: inputProps.repoUrl,
+        repoVariables: inputProps.repoVariables,
+        repoVisibility: inputProps.repoVisibility,
+        secrets: inputProps.secrets,
+        squashMergeCommitMessage: inputProps.squashMergeCommitMessage,
+        squashMergeCommitTitle: inputProps.squashMergeCommitTitle,
+        subscribe: inputProps.subscribe,
         token: inputProps.token,
         topics: inputProps.topics,
-        repoVariables: inputProps.repoVariables,
-        secrets: inputProps.secrets,
-        oidcCustomization: inputProps.oidcCustomization,
-        requiredCommitSigning: inputProps.requiredCommitSigning,
-        requiredLinearHistory: inputProps.requiredLinearHistory,
-        customProperties: inputProps.customProperties,
-        subscribe: inputProps.subscribe,
-        autoInit: inputProps.autoInit,
+        workflowAccess: inputProps.workflowAccess,
       },
       output: {
         remoteUrl: outputProps.remoteUrl,
@@ -115,6 +108,7 @@ export function createGithubRepoCreateAction(options: {
         subscribe,
         token: providedToken,
         autoInit = undefined,
+        workflowAccess,
       } = ctx.input;
 
       const { host, owner, repo } = parseRepoUrl(repoUrl, integrations);
@@ -125,6 +119,7 @@ export function createGithubRepoCreateAction(options: {
 
       const octokitOptions = await getOctokitOptions({
         integrations,
+        requireScmUserCredentials,
         credentialsProvider: githubCredentialsProvider,
         token: providedToken,
         host,
@@ -167,6 +162,7 @@ export function createGithubRepoCreateAction(options: {
             subscribe,
             ctx.logger,
             autoInit,
+            workflowAccess,
           );
           return newRepo.clone_url;
         },

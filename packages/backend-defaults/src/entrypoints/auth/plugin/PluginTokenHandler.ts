@@ -16,7 +16,7 @@
 
 import { DiscoveryService, LoggerService } from '@backstage/backend-plugin-api';
 import { decodeJwt, importJWK, SignJWT, decodeProtectedHeader } from 'jose';
-import { assertError, AuthenticationError } from '@backstage/errors';
+import { AuthenticationError, toError } from '@backstage/errors';
 import { jwtVerify } from 'jose';
 import { tokenTypes } from '@backstage/plugin-auth-node';
 import { JwksClient } from '../JwksClient';
@@ -123,7 +123,6 @@ export class DefaultPluginTokenHandler implements PluginTokenHandler {
     }
 
     const jwksClient = await this.getJwksClient(pluginId);
-    await jwksClient.refreshKeyStore(token); // TODO(Rugvip): Refactor so that this isn't needed
 
     const { payload } = await jwtVerify<{ sub: string; obo?: string }>(
       token,
@@ -210,8 +209,10 @@ export class DefaultPluginTokenHandler implements PluginTokenHandler {
         this.supportedTargetPlugins.add(targetPluginId);
         return true;
       } catch (error) {
-        assertError(error);
-        this.logger.error('Unexpected failure for target JWKS check', error);
+        this.logger.error(
+          'Unexpected failure for target JWKS check',
+          toError(error),
+        );
         return false;
       } finally {
         this.targetPluginInflightChecks.delete(targetPluginId);
@@ -224,17 +225,22 @@ export class DefaultPluginTokenHandler implements PluginTokenHandler {
   }
 
   private async getJwksClient(pluginId: string) {
-    const client = this.jwksMap.get(pluginId);
-    if (client) {
-      return client;
-    }
-
     // Double check that the target plugin has a valid JWKS endpoint, otherwise avoid creating a remote key set
-    if (!(await this.isTargetPluginSupported(pluginId))) {
+    if (
+      !this.jwksMap.has(pluginId) &&
+      !(await this.isTargetPluginSupported(pluginId))
+    ) {
       throw new AuthenticationError(
         `Received a plugin token where the source '${pluginId}' plugin unexpectedly does not have a JWKS endpoint. ` +
           'The target plugin needs to be migrated to be installed in an app using the new backend system.',
       );
+    }
+
+    // Concurrent callers may have populated the map while we checked support.
+    // Reuse their client so that key fetches and refreshes stay deduplicated.
+    const existingClient = this.jwksMap.get(pluginId);
+    if (existingClient) {
+      return existingClient;
     }
 
     const newClient = new JwksClient(async () => {

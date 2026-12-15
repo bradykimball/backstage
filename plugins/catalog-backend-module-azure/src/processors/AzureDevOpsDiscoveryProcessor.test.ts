@@ -103,7 +103,12 @@ describe('AzureDevOpsDiscoveryProcessor', () => {
       const processor = AzureDevOpsDiscoveryProcessor.fromConfig(
         new ConfigReader({
           integrations: {
-            azure: [{ host: 'dev.azure.com', token: 'blob' }],
+            azure: [
+              {
+                host: 'dev.azure.com',
+                credentials: [{ personalAccessToken: 'token' }],
+              },
+            ],
           },
         }),
         { logger: mockServices.logger.mock() },
@@ -123,8 +128,14 @@ describe('AzureDevOpsDiscoveryProcessor', () => {
       new ConfigReader({
         integrations: {
           github: [
-            { host: 'dev.azure.com', token: 'blob' },
-            { host: 'azure.myorg.com', token: 'blob' },
+            {
+              host: 'dev.azure.com',
+              credentials: [{ personalAccessToken: 'token' }],
+            },
+            {
+              host: 'azure.myorg.com',
+              credentials: [{ personalAccessToken: 'token' }],
+            },
           ],
         },
       }),
@@ -145,7 +156,12 @@ describe('AzureDevOpsDiscoveryProcessor', () => {
     const processor = AzureDevOpsDiscoveryProcessor.fromConfig(
       new ConfigReader({
         integrations: {
-          github: [{ host: 'dev.azure.com', token: 'blob' }],
+          github: [
+            {
+              host: 'dev.azure.com',
+              credentials: [{ personalAccessToken: 'token' }],
+            },
+          ],
         },
       }),
       { logger: mockServices.logger.mock() },
@@ -339,6 +355,58 @@ describe('AzureDevOpsDiscoveryProcessor', () => {
           type: 'url',
           target:
             'https://dev.azure.com/shopify/engineering/_git/backstage?path=/src/main/catalog.yaml',
+          presence: 'optional',
+        },
+      });
+    });
+
+    it('encodes file paths that carry URL query structure', async () => {
+      const location: LocationSpec = {
+        type: 'azure-discovery',
+        target:
+          'https://dev.azure.com/shopify/engineering/_git/backstage?path=/catalog-info.yaml&version=GBtopic/catalog-info',
+      };
+      mockCodeSearch.mockResolvedValueOnce([
+        {
+          fileName: 'catalog-info.yaml',
+          path: '/catalog-info.yaml&version=GBattacker',
+          repository: {
+            name: 'backstage',
+          },
+          project: {
+            name: '*',
+          },
+        },
+        {
+          fileName: 'catalog-info.yaml',
+          path: '/sub dir/read me#x=y.yaml',
+          repository: {
+            name: 'backstage',
+          },
+          project: {
+            name: '*',
+          },
+        },
+      ]);
+      const emitter = jest.fn();
+
+      await processor.readLocation(location, false, emitter);
+
+      expect(emitter).toHaveBeenCalledWith({
+        type: 'location',
+        location: {
+          type: 'url',
+          target:
+            'https://dev.azure.com/shopify/engineering/_git/backstage?path=/catalog-info.yaml%26version%3DGBattacker&version=GBtopic/catalog-info',
+          presence: 'optional',
+        },
+      });
+      expect(emitter).toHaveBeenCalledWith({
+        type: 'location',
+        location: {
+          type: 'url',
+          target:
+            'https://dev.azure.com/shopify/engineering/_git/backstage?path=/sub%20dir/read%20me%23x%3Dy.yaml&version=GBtopic/catalog-info',
           presence: 'optional',
         },
       });

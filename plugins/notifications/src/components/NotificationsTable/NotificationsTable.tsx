@@ -13,50 +13,41 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import throttle from 'lodash/throttle';
-// @ts-ignore
-import RelativeTime from 'react-relative-time';
-import Box from '@material-ui/core/Box';
-import Grid from '@material-ui/core/Grid';
-import CheckBox from '@material-ui/core/Checkbox';
-import Typography from '@material-ui/core/Typography';
-import { makeStyles } from '@material-ui/core/styles';
 import { Notification } from '@backstage/plugin-notifications-common';
-import { useConfirm } from 'material-ui-confirm';
-import BroadcastIcon from '@material-ui/icons/RssFeed';
-import { alertApiRef, useApi } from '@backstage/core-plugin-api';
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  Flex,
+  Text,
+} from '@backstage/ui';
+import { RiRssFill } from '@remixicon/react';
+import { useApi } from '@backstage/core-plugin-api';
+import { toastApiRef } from '@backstage/frontend-plugin-api';
 import {
   Link,
   Table,
   TableColumn,
   TableProps,
 } from '@backstage/core-components';
+import { useTranslationRef } from '@backstage/core-plugin-api/alpha';
+import { notificationsTranslationRef } from '../../translation';
 
 import { notificationsApiRef } from '../../api';
 import { SelectAll } from './SelectAll';
 import { BulkActions } from './BulkActions';
 import { NotificationIcon } from './NotificationIcon';
+import { NotificationDescription } from './NotificationDescription';
+import { RelativeTime } from '../RelativeTime/RelativeTime';
+
+import styles from './NotificationsTable.module.css';
 
 const ThrottleDelayMs = 1000;
-
-const useStyles = makeStyles(theme => ({
-  description: {
-    maxHeight: '5rem',
-    overflow: 'auto',
-  },
-  severityItem: {
-    alignContent: 'center',
-  },
-  broadcastIcon: {
-    fontSize: '1rem',
-    verticalAlign: 'text-bottom',
-  },
-  notificationInfoRow: {
-    marginLeft: theme.spacing(0.5),
-    marginRight: theme.spacing(0.5),
-  },
-}));
 
 /** @public */
 export type NotificationsTableProps = Pick<
@@ -67,6 +58,7 @@ export type NotificationsTableProps = Pick<
   isLoading?: boolean;
   isUnread: boolean;
   notifications?: Notification[];
+  highlightedNotificationId?: string;
   onUpdate: () => void;
   setContainsText: (search: string) => void;
   pageSize: number;
@@ -78,6 +70,7 @@ export const NotificationsTable = ({
   markAsReadOnLinkOpen,
   isLoading,
   notifications = [],
+  highlightedNotificationId,
   isUnread,
   onUpdate,
   setContainsText,
@@ -87,10 +80,10 @@ export const NotificationsTable = ({
   pageSize,
   totalCount,
 }: NotificationsTableProps) => {
-  const classes = useStyles();
+  const { t } = useTranslationRef(notificationsTranslationRef);
   const notificationsApi = useApi(notificationsApiRef);
-  const alertApi = useApi(alertApiRef);
-  const confirm = useConfirm();
+  const toastApi = useApi(toastApiRef);
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
 
   const [selectedNotifications, setSelectedNotifications] = useState(
     new Set<Notification['id']>(),
@@ -134,38 +127,26 @@ export const NotificationsTable = ({
     [notificationsApi, onUpdate],
   );
 
-  const onMarkAllRead = useCallback(() => {
-    confirm({
-      title: 'Are you sure?',
-      description: (
-        <>
-          Mark <b>all</b> notifications as <b>read</b>.
-        </>
-      ),
-      confirmationText: 'Mark All',
-    })
-      .then(async () => {
-        const ids = (
-          await notificationsApi.getNotifications({ read: false })
-        ).notifications?.map(notification => notification.id);
-
-        return notificationsApi
-          .updateNotifications({
-            ids,
-            read: true,
-          })
-          .then(onUpdate);
-      })
-      .catch(e => {
-        if (e) {
-          // if e === undefined, the Cancel button has been hit
-          alertApi.post({
-            message: 'Failed to mark all notifications as read',
-            severity: 'error',
-          });
-        }
+  const doMarkAllRead = useCallback(async () => {
+    setConfirmDialogOpen(false);
+    try {
+      const result = await notificationsApi.getNotifications({ read: false });
+      const ids =
+        result.notifications?.map(notification => notification.id) ?? [];
+      if (ids.length === 0) return;
+      await notificationsApi.updateNotifications({ ids, read: true });
+      onUpdate();
+    } catch {
+      toastApi.post({
+        title: t('table.errors.markAllReadFailed'),
+        status: 'danger',
       });
-  }, [alertApi, confirm, notificationsApi, onUpdate]);
+    }
+  }, [notificationsApi, onUpdate, toastApi, t]);
+
+  const onMarkAllRead = useCallback(() => {
+    setConfirmDialogOpen(true);
+  }, []);
 
   const throttledContainsTextHandler = useMemo(
     () => throttle(setContainsText, ThrottleDelayMs),
@@ -182,12 +163,43 @@ export const NotificationsTable = ({
     }
   }, [notifications, selectedNotifications]);
 
+  const focusedHighlightedIdRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!highlightedNotificationId) {
+      focusedHighlightedIdRef.current = undefined;
+      return;
+    }
+
+    // Only scroll/focus once per deep-linked id so refreshes don't steal focus.
+    if (focusedHighlightedIdRef.current === highlightedNotificationId) {
+      return;
+    }
+
+    const highlightedElement = document.getElementById(
+      `notification-${highlightedNotificationId}`,
+    );
+    if (!highlightedElement) {
+      return;
+    }
+
+    if (typeof highlightedElement.scrollIntoView === 'function') {
+      highlightedElement.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }
+    highlightedElement.focus({ preventScroll: true });
+    focusedHighlightedIdRef.current = highlightedNotificationId;
+  }, [highlightedNotificationId, notifications]);
+
   const compactColumns = useMemo((): TableColumn<Notification>[] => {
     const showToolbar = notifications.length > 0;
     return [
       {
         /* selection column */
         width: '1rem',
+        cellStyle: { paddingRight: '2.5rem' },
         title: showToolbar ? (
           <SelectAll
             count={selectedNotifications.size}
@@ -201,10 +213,10 @@ export const NotificationsTable = ({
           />
         ) : undefined,
         render: (notification: Notification) => (
-          <CheckBox
-            color="primary"
-            checked={selectedNotifications.has(notification.id)}
-            onChange={(_, checked) =>
+          <Checkbox
+            aria-label="Select notification"
+            isSelected={selectedNotifications.has(notification.id)}
+            onChange={checked =>
               onNotificationsSelectChange([notification.id], checked)
             }
           />
@@ -214,16 +226,24 @@ export const NotificationsTable = ({
         /* compact-data column */
         customFilterAndSearch: () =>
           true /* Keep sorting&filtering on backend due to pagination. */,
+        cellStyle: { paddingLeft: 0 },
         render: (notification: Notification) => {
+          const isHighlighted = highlightedNotificationId === notification.id;
           // Compact content
           return (
-            <Grid container>
-              <Grid item className={classes.severityItem}>
-                <NotificationIcon notification={notification} />
-              </Grid>
-              <Grid item xs={11}>
-                <Box>
-                  <Typography variant="subtitle1">
+            <div
+              id={`notification-${notification.id}`}
+              tabIndex={isHighlighted ? -1 : undefined}
+              className={
+                isHighlighted ? styles.highlightedNotification : undefined
+              }
+            >
+              <Flex gap="4" align="center">
+                <div className={styles.severityItem}>
+                  <NotificationIcon notification={notification} />
+                </div>
+                <Flex direction="column" gap="1">
+                  <Text variant="body-medium">
                     {notification.payload.link ? (
                       <Link
                         to={notification.payload.link}
@@ -238,51 +258,43 @@ export const NotificationsTable = ({
                     ) : (
                       notification.payload.title
                     )}
-                  </Typography>
+                  </Text>
                   {notification.payload.description ? (
-                    <Typography variant="body2" className={classes.description}>
-                      {notification.payload.description}
-                    </Typography>
+                    <NotificationDescription
+                      description={notification.payload.description}
+                    />
                   ) : null}
 
-                  <Typography variant="caption">
+                  <Text variant="body-small" color="secondary">
                     {!notification.user && (
-                      <>
-                        <BroadcastIcon className={classes.broadcastIcon} />
-                      </>
+                      <RiRssFill size={14} className={styles.broadcastIcon} />
                     )}
                     {notification.origin && (
                       <>
-                        <Typography
-                          variant="inherit"
-                          className={classes.notificationInfoRow}
-                        >
+                        <span className={styles.notificationInfoRow}>
                           {notification.origin}
-                        </Typography>
+                        </span>
                         &bull;
                       </>
                     )}
                     {notification.payload.topic && (
                       <>
-                        <Typography
-                          variant="inherit"
-                          className={classes.notificationInfoRow}
-                        >
+                        <span className={styles.notificationInfoRow}>
                           {notification.payload.topic}
-                        </Typography>
+                        </span>
                         &bull;
                       </>
                     )}
                     {notification.created && (
                       <RelativeTime
                         value={notification.created}
-                        className={classes.notificationInfoRow}
+                        className={styles.notificationInfoRow}
                       />
                     )}
-                  </Typography>
-                </Box>
-              </Grid>
-            </Grid>
+                  </Text>
+                </Flex>
+              </Flex>
+            </div>
           );
         },
       },
@@ -317,32 +329,64 @@ export const NotificationsTable = ({
     onSwitchSavedStatus,
     onMarkAllRead,
     onNotificationsSelectChange,
-    classes.severityItem,
-    classes.description,
-    classes.broadcastIcon,
-    classes.notificationInfoRow,
     markAsReadOnLinkOpen,
+    highlightedNotificationId,
   ]);
 
   return (
-    <Table<Notification>
-      isLoading={isLoading}
-      options={{
-        padding: 'dense',
-        search: true,
-        paging: true,
-        pageSize,
-        header: true,
-        sorting: false,
-      }}
-      title={title}
-      onPageChange={onPageChange}
-      onRowsPerPageChange={onRowsPerPageChange}
-      page={page}
-      totalCount={totalCount}
-      onSearchChange={throttledContainsTextHandler}
-      data={notifications}
-      columns={compactColumns}
-    />
+    <>
+      <Table<Notification>
+        isLoading={isLoading}
+        options={{
+          padding: 'dense',
+          search: true,
+          paging: true,
+          pageSize,
+          header: true,
+          sorting: false,
+        }}
+        title={title}
+        onPageChange={onPageChange}
+        onRowsPerPageChange={onRowsPerPageChange}
+        page={page}
+        totalCount={totalCount}
+        onSearchChange={throttledContainsTextHandler}
+        data={notifications}
+        columns={compactColumns}
+        localization={{
+          body: {
+            emptyDataSourceMessage: t('table.emptyMessage'),
+          },
+          pagination: {
+            firstTooltip: t('table.pagination.firstTooltip'),
+            labelDisplayedRows: t('table.pagination.labelDisplayedRows'),
+            labelRowsSelect: t('table.pagination.labelRowsSelect'),
+            lastTooltip: t('table.pagination.lastTooltip'),
+            nextTooltip: t('table.pagination.nextTooltip'),
+            previousTooltip: t('table.pagination.previousTooltip'),
+          },
+        }}
+      />
+      <Dialog
+        isOpen={confirmDialogOpen}
+        onOpenChange={setConfirmDialogOpen}
+        isDismissable
+      >
+        <DialogHeader>{t('table.confirmDialog.title')}</DialogHeader>
+        <DialogBody>
+          <Text variant="body-medium">
+            {t('table.confirmDialog.markAllReadDescription')}
+          </Text>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="primary" onPress={doMarkAllRead}>
+            {t('table.confirmDialog.markAllReadConfirmation')}
+          </Button>
+          <Button variant="secondary" slot="close">
+            {t('table.confirmDialog.cancel')}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+    </>
   );
 };

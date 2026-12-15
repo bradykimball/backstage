@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type { Meta, StoryObj } from '@storybook/react-vite';
+import { TestRouter } from '../../testUtils/TestRouter';
+import preview from '../../../../../.storybook/preview';
 import {
   MenuTrigger,
   SubmenuTrigger,
@@ -24,22 +25,22 @@ import {
 } from './index';
 import { Button } from '../..';
 import { useState, useEffect } from 'react';
-import { MemoryRouter } from 'react-router-dom';
 
-const meta = {
+import { BUIProvider } from '../../provider';
+
+const meta = preview.meta({
   title: 'Backstage UI/MenuAutocomplete',
   component: MenuTrigger,
   decorators: [
     Story => (
-      <MemoryRouter>
-        <Story />
-      </MemoryRouter>
+      <TestRouter>
+        <BUIProvider>
+          <Story />
+        </BUIProvider>
+      </TestRouter>
     ),
   ],
-} satisfies Meta<typeof MenuTrigger>;
-
-export default meta;
-type Story = StoryObj<typeof meta>;
+});
 
 const options = [
   { label: 'Apple', value: 'apple' },
@@ -53,7 +54,7 @@ const options = [
   { label: 'Honeydew', value: 'honeydew' },
 ];
 
-export const Default: Story = {
+export const Default = meta.story({
   args: {
     children: null,
   },
@@ -72,11 +73,11 @@ export const Default: Story = {
       </MenuAutocomplete>
     </MenuTrigger>
   ),
-};
+});
 
-export const PreviewAutocompleteMenu: Story = {
+export const PreviewAutocompleteMenu = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => (
     <MenuTrigger>
@@ -93,11 +94,11 @@ export const PreviewAutocompleteMenu: Story = {
       </MenuAutocomplete>
     </MenuTrigger>
   ),
-};
+});
 
-export const Virtualized: Story = {
+export const Virtualized = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => {
     const [pokemon, setPokemon] = useState<
@@ -125,18 +126,18 @@ export const Virtualized: Story = {
         >
           {pokemon.map((p, index) => (
             <MenuItem key={index} id={p.name}>
-              {p.name.charAt(0).toLocaleUpperCase('en-US') + p.name.slice(1)}
+              {p.name.charAt(0).toUpperCase() + p.name.slice(1)}
             </MenuItem>
           ))}
         </MenuAutocomplete>
       </MenuTrigger>
     );
   },
-};
+});
 
-export const VirtualizedMaxHeight: Story = {
+export const VirtualizedMaxHeight = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => {
     const [pokemon, setPokemon] = useState<
@@ -165,18 +166,18 @@ export const VirtualizedMaxHeight: Story = {
         >
           {pokemon.map((p, index) => (
             <MenuItem key={index} id={p.name}>
-              {p.name.charAt(0).toLocaleUpperCase('en-US') + p.name.slice(1)}
+              {p.name.charAt(0).toUpperCase() + p.name.slice(1)}
             </MenuItem>
           ))}
         </MenuAutocomplete>
       </MenuTrigger>
     );
   },
-};
+});
 
-export const Submenu: Story = {
+export const Submenu = meta.story({
   args: {
-    ...Default.args,
+    ...Default.input.args,
   },
   render: () => (
     <MenuTrigger isOpen>
@@ -197,4 +198,4 @@ export const Submenu: Story = {
       </Menu>
     </MenuTrigger>
   ),
-};
+});

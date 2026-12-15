@@ -27,10 +27,13 @@ import {
 import fs from 'fs-extra';
 import globby from 'globby';
 import { isBinaryFile } from 'isbinaryfile';
+import { createTemplateRenderer, TemplateCapabilities } from 'nunjitsu';
 import { createDefaultFilters } from '../../../../lib/templating/filters/createDefaultFilters';
-import { convertFiltersToRecord } from '../../../../util/templating';
-import { SecureTemplater } from '../../../../lib/templating/SecureTemplater';
-import { extname } from 'path';
+import {
+  collectTemplateCapabilities,
+  convertFiltersToRecord,
+} from '../../../../util/templating';
+import { extname, relative } from 'node:path';
 
 export type TemplateActionInput = {
   targetPath?: string;
@@ -43,6 +46,22 @@ export type TemplateActionInput = {
   lstripBlocks?: boolean;
 };
 
+export function collectActionTemplateCapabilities(options: {
+  integrations: ScmIntegrations;
+  additionalTemplateFilters?: Record<string, TemplateFilter>;
+  additionalTemplateGlobals?: Record<string, TemplateGlobal>;
+}) {
+  return collectTemplateCapabilities({
+    filters: {
+      ...convertFiltersToRecord(
+        createDefaultFilters({ integrations: options.integrations }),
+      ),
+      ...options.additionalTemplateFilters,
+    },
+    globals: options.additionalTemplateGlobals,
+  });
+}
+
 export async function createTemplateActionHandler<
   I extends TemplateActionInput,
 >(options: {
@@ -51,19 +70,11 @@ export async function createTemplateActionHandler<
   integrations: ScmIntegrations;
   additionalTemplateFilters?: Record<string, TemplateFilter>;
   additionalTemplateGlobals?: Record<string, TemplateGlobal>;
+  templateCapabilities?: TemplateCapabilities;
 }) {
-  const {
-    resolveTemplate,
-    integrations,
-    additionalTemplateFilters,
-    additionalTemplateGlobals: templateGlobals,
-    ctx,
-  } = options;
-
-  const templateFilters = {
-    ...convertFiltersToRecord(createDefaultFilters({ integrations })),
-    ...additionalTemplateFilters,
-  };
+  const { resolveTemplate, ctx } = options;
+  const templateCapabilities =
+    options.templateCapabilities ?? collectActionTemplateCapabilities(options);
 
   const { outputDir, copyOnlyPatterns, renderFilename, extension } =
     resolveTemplateActionSettings(ctx);
@@ -72,6 +83,10 @@ export async function createTemplateActionHandler<
 
   if (isChildPath(templateDir, outputDir)) {
     throw new InputError('targetPath must not be within template path');
+  }
+
+  if (containsGitDirectory(relative(ctx.workspacePath, outputDir))) {
+    throw new InputError('targetPath must not be within a .git directory');
   }
 
   ctx.logger.info('Listing files and directories in template');
@@ -107,15 +122,14 @@ export async function createTemplateActionHandler<
     ctx.input.values,
   );
 
-  const renderTemplate = await SecureTemplater.loadRenderer({
+  const templateRenderer = createTemplateRenderer({
+    ...templateCapabilities,
+    allowRegexExecution: true,
     cookiecutterCompat: ctx.input.cookiecutterCompat,
-    templateFilters,
-    templateGlobals,
-    nunjucksConfigs: {
-      trimBlocks: ctx.input.trimBlocks,
-      lstripBlocks: ctx.input.lstripBlocks,
-    },
+    trimBlocks: ctx.input.trimBlocks,
+    lstripBlocks: ctx.input.lstripBlocks,
   });
+  const preparedContext = templateRenderer.prepareContext(context);
 
   for (const location of allEntriesInTemplate) {
     let renderContents: boolean;
@@ -128,7 +142,10 @@ export async function createTemplateActionHandler<
       }
       // extension is mutual exclusive with copyWithoutRender/copyWithoutTemplating,
       // therefore the output path is always rendered.
-      localOutputPath = renderTemplate(localOutputPath, context);
+      localOutputPath = templateRenderer.render(
+        localOutputPath,
+        preparedContext,
+      );
     } else {
       renderContents = !nonTemplatedEntries.has(location);
       // The logic here is a bit tangled because it depends on two variables.
@@ -137,10 +154,13 @@ export async function createTemplateActionHandler<
       // If renderFilename is false, which means copyWithoutRender is used,
       // then matched file/directory won't be processed, same as before.
       if (renderFilename) {
-        localOutputPath = renderTemplate(localOutputPath, context);
+        localOutputPath = templateRenderer.render(
+          localOutputPath,
+          preparedContext,
+        );
       } else {
         localOutputPath = renderContents
-          ? renderTemplate(localOutputPath, context)
+          ? templateRenderer.render(localOutputPath, preparedContext)
           : localOutputPath;
       }
     }
@@ -150,6 +170,13 @@ export async function createTemplateActionHandler<
     }
 
     const outputPath = resolveSafeChildPath(outputDir, localOutputPath);
+    if (containsGitDirectory(relative(ctx.workspacePath, outputPath))) {
+      ctx.logger.info(
+        `Skipping ${location} as its rendered path resolves to a .git directory`,
+      );
+      continue;
+    }
+
     if (fs.existsSync(outputPath) && !ctx.input.replace) {
       continue;
     }
@@ -179,7 +206,7 @@ export async function createTemplateActionHandler<
         await fs.outputFile(
           outputPath,
           renderContents
-            ? renderTemplate(inputFileContents, context)
+            ? templateRenderer.render(inputFileContents, preparedContext)
             : inputFileContents,
           { mode: statsObj.mode },
         );
@@ -244,4 +271,15 @@ function containsSkippedContent(localOutputPath: string): boolean {
     localOutputPath.startsWith('/') ||
     localOutputPath.includes('//')
   );
+}
+
+/**
+ * The `.git` directory of the task workspace is owned by the scaffolder's own
+ * git operations, so template output must never be placed inside one.
+ */
+export function containsGitDirectory(path: string): boolean {
+  // The comparison is case-insensitive, because the task workspace can
+  // live on file systems that treat any casing of the name as the same
+  // directory
+  return path.split(/[\\/]/).some(segment => segment.toLowerCase() === '.git');
 }

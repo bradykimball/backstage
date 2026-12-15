@@ -14,53 +14,33 @@
  * limitations under the License.
  */
 
-import { stringifyError } from '@backstage/errors';
-import { randomBytes } from 'crypto';
+import { randomBytes } from 'node:crypto';
 import knexFactory, { Knex } from 'knex';
 import { parse as parsePgConnectionString } from 'pg-connection-string';
-import { v4 as uuid } from 'uuid';
-import { Engine, LARGER_POOL_CONFIG, TestDatabaseProperties } from './types';
+import { randomUUID as uuid } from 'node:crypto';
+import { waitForReady } from '../util/waitForReady';
+import { Engine, TEST_POOL_CONFIG, TestDatabaseProperties } from './types';
+import { dropDatabases } from './dropDatabases';
 
 async function waitForPostgresReady(
   connection: Knex.PgConnectionConfig,
 ): Promise<void> {
-  const startTime = Date.now();
-
-  let lastError: Error | undefined;
-  let attempts = 0;
-  for (;;) {
-    attempts += 1;
-
-    let knex: Knex | undefined;
-    try {
-      knex = knexFactory({
-        client: 'pg',
-        connection: {
-          // make a copy because the driver mutates this
-          ...connection,
-        },
-      });
-      const result = await knex.select(knex.raw('version()'));
-      if (Array.isArray(result) && result[0]?.version) {
-        return;
-      }
-    } catch (e) {
-      lastError = e;
-    } finally {
-      await knex?.destroy();
-    }
-
-    if (Date.now() - startTime > 30_000) {
-      throw new Error(
-        `Timed out waiting for the database to be ready for connections, ${attempts} attempts, ${
-          lastError
-            ? `last error was ${stringifyError(lastError)}`
-            : '(no errors thrown)'
-        }`,
-      );
-    }
-
-    await new Promise(resolve => setTimeout(resolve, 100));
+  const knex = knexFactory({
+    client: 'pg',
+    connection: { ...connection },
+    pool: { min: 0, max: 1 },
+  });
+  try {
+    await waitForReady(
+      async () => {
+        const result = await knex.select(knex.raw('version()'));
+        return Array.isArray(result) && Boolean(result[0]?.version);
+      },
+      'the database',
+      60_000,
+    );
+  } finally {
+    await knex.destroy();
   }
 }
 
@@ -75,10 +55,16 @@ export async function startPostgresContainer(image: string): Promise<{
   const { GenericContainer } =
     require('testcontainers') as typeof import('testcontainers');
 
+  // See note in mysql.ts about why we don't enable .withReuse() here.
   const container = await new GenericContainer(image)
     .withExposedPorts(5432)
-    .withEnvironment({ POSTGRES_PASSWORD: password })
+    .withEnvironment({
+      // Since postgres 18, the default directory changed - so we pin it here
+      PGDATA: '/var/lib/postgresql/data',
+      POSTGRES_PASSWORD: password,
+    })
     .withTmpFs({ '/var/lib/postgresql/data': 'rw' })
+    .withCommand(['-c', 'max_connections=1000'])
     .start();
 
   const host = container.getHost();
@@ -154,7 +140,7 @@ export class PostgresEngine implements Engine {
           ...this.#connection,
           database: databaseName,
         },
-        ...LARGER_POOL_CONFIG,
+        ...TEST_POOL_CONFIG,
       });
       this.#knexInstances.push(knexInstance);
 
@@ -166,19 +152,28 @@ export class PostgresEngine implements Engine {
 
   async shutdown(): Promise<void> {
     for (const instance of this.#knexInstances) {
-      await instance.destroy();
-    }
-
-    const adminConnection = this.#connectAdmin();
-    try {
-      for (const databaseName of this.#databaseNames) {
-        await adminConnection.raw('DROP DATABASE ??', [databaseName]);
+      try {
+        await instance.destroy();
+      } catch {
+        // Best-effort — the connection may already be dead
       }
-    } finally {
-      await adminConnection.destroy();
     }
 
-    await this.#stopContainer?.();
+    let adminConnection: Knex | undefined;
+    try {
+      adminConnection = this.#connectAdmin();
+      await dropDatabases(adminConnection, this.#databaseNames);
+    } catch {
+      // Best-effort — the container may already be stopped
+    } finally {
+      await adminConnection?.destroy().catch(() => {});
+    }
+
+    try {
+      await this.#stopContainer?.();
+    } catch {
+      // Best-effort
+    }
   }
 
   #connectAdmin(): Knex {

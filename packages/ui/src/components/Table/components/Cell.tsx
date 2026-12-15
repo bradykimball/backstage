@@ -14,65 +14,21 @@
  * limitations under the License.
  */
 
-import clsx from 'clsx';
-import { Text } from '../../Text';
-import { Link } from '../../Link';
 import { Cell as ReactAriaCell } from 'react-aria-components';
 import type { CellProps } from '../types';
-import { useStyles } from '../../../hooks/useStyles';
-import styles from '../Table.module.css';
+import { useDefinition } from '../../../hooks/useDefinition';
+import { CellDefinition } from '../definition';
 
-/** @public */
+/**
+ * A low-level table cell primitive for building custom cell content.
+ * For standard use cases, prefer `CellText` or `CellProfile`.
+ *
+ * @public
+ */
 const Cell = (props: CellProps) => {
-  const { classNames, cleanedProps } = useStyles<'Table', CellProps>('Table', {
-    color: 'primary',
-    ...props,
-  });
-  const { className, title, description, color, leadingIcon, href, ...rest } =
-    cleanedProps;
+  const { ownProps, restProps } = useDefinition(CellDefinition, props);
 
-  return (
-    <ReactAriaCell
-      className={clsx(classNames.cell, styles[classNames.cell], className)}
-      {...rest}
-    >
-      <div
-        className={clsx(
-          classNames.cellContentWrapper,
-          styles[classNames.cellContentWrapper],
-        )}
-      >
-        {leadingIcon && (
-          <div
-            className={clsx(classNames.cellIcon, styles[classNames.cellIcon])}
-          >
-            {leadingIcon}
-          </div>
-        )}
-        <div
-          className={clsx(
-            classNames.cellContent,
-            styles[classNames.cellContent],
-          )}
-        >
-          {href ? (
-            <Link href={href} variant="body-medium" color={color}>
-              {title}
-            </Link>
-          ) : (
-            <Text as="p" variant="body-medium" color={color}>
-              {title}
-            </Text>
-          )}
-          {description && (
-            <Text variant="body-medium" color="secondary">
-              {description}
-            </Text>
-          )}
-        </div>
-      </div>
-    </ReactAriaCell>
-  );
+  return <ReactAriaCell className={ownProps.classes.root} {...restProps} />;
 };
 
 Cell.displayName = 'Cell';

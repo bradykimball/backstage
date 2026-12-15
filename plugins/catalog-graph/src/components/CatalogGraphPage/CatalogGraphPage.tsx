@@ -24,8 +24,8 @@ import {
 } from '@backstage/core-components';
 import { useAnalytics, useRouteRef } from '@backstage/core-plugin-api';
 import {
+  entityPresentationSnapshot,
   entityRouteRef,
-  humanizeEntityRef,
 } from '@backstage/plugin-catalog-react';
 import Grid from '@material-ui/core/Grid';
 import Paper from '@material-ui/core/Paper';
@@ -116,22 +116,26 @@ const useStyles = makeStyles(
   { name: 'PluginCatalogGraphCatalogGraphPage' },
 );
 
-export const CatalogGraphPage = (
-  props: {
-    initialState?: {
-      selectedRelations?: string[];
-      selectedKinds?: string[];
-      rootEntityRefs?: string[];
-      maxDepth?: number;
-      unidirectional?: boolean;
-      mergeRelations?: boolean;
-      direction?: Direction;
-      showFilters?: boolean;
-      curve?: 'curveStepBefore' | 'curveMonotoneX';
-    };
-  } & Partial<EntityRelationsGraphProps>,
-) => {
-  const { relationPairs, initialState, entityFilter } = props;
+type CatalogGraphPageProps = {
+  initialState?: {
+    selectedRelations?: string[];
+    selectedKinds?: string[];
+    rootEntityRefs?: string[];
+    maxDepth?: number;
+    unidirectional?: boolean;
+    mergeRelations?: boolean;
+    direction?: Direction;
+    showFilters?: boolean;
+    curve?: 'curveStepBefore' | 'curveMonotoneX';
+  };
+} & Partial<EntityRelationsGraphProps>;
+
+function CatalogGraphPageContent(
+  props: CatalogGraphPageProps & { headerVariant: 'legacy' | 'bui' },
+) {
+  const { headerVariant, ...pageProps } = props;
+  const { relationPairs, initialState, entityFilter, showArrowHeads } =
+    pageProps;
   const { t } = useTranslationRef(catalogGraphTranslationRef);
   const navigate = useNavigate();
   const classes = useStyles();
@@ -160,118 +164,133 @@ export const CatalogGraphPage = (
   const onNodeClick = useCallback(
     (node: EntityNode, event: MouseEvent<unknown>) => {
       const nodeEntityName = parseEntityRef(node.id);
+      const nodeTitle = entityPresentationSnapshot(node.entity).primaryTitle;
 
       if (event.shiftKey) {
         const path = catalogEntityRoute({
-          kind: nodeEntityName.kind.toLocaleLowerCase('en-US'),
-          namespace: nodeEntityName.namespace.toLocaleLowerCase('en-US'),
+          kind: nodeEntityName.kind.toLowerCase(),
+          namespace: nodeEntityName.namespace.toLowerCase(),
           name: nodeEntityName.name,
         });
 
-        analytics.captureEvent(
-          'click',
-          node.entity.metadata.title ?? humanizeEntityRef(nodeEntityName),
-          { attributes: { to: path } },
-        );
+        analytics.captureEvent('click', nodeTitle, {
+          attributes: { to: path },
+        });
         navigate(path);
       } else {
-        analytics.captureEvent(
-          'click',
-          node.entity.metadata.title ?? humanizeEntityRef(nodeEntityName),
-        );
+        analytics.captureEvent('click', nodeTitle);
         setRootEntityNames([nodeEntityName]);
       }
     },
     [catalogEntityRoute, navigate, setRootEntityNames, analytics],
   );
 
+  const pageContent = (
+    <Content stretch className={classes.content}>
+      <ContentHeader
+        titleComponent={
+          <ToggleButton
+            value="show filters"
+            selected={showFilters}
+            onChange={() => toggleShowFilters()}
+          >
+            <FilterListIcon /> {t('catalogGraphPage.filterToggleButtonTitle')}
+          </ToggleButton>
+        }
+      >
+        <SupportButton>
+          {t('catalogGraphPage.supportButtonDescription')}
+        </SupportButton>
+      </ContentHeader>
+      <Grid container alignItems="stretch" className={classes.container}>
+        {showFilters && (
+          <Grid item xs={12} lg={2} className={classes.filters}>
+            <MaxDepthFilter value={maxDepth} onChange={setMaxDepth} />
+            <SelectedKindsFilter
+              value={selectedKinds}
+              onChange={setSelectedKinds}
+            />
+            <SelectedRelationsFilter
+              value={selectedRelations}
+              onChange={setSelectedRelations}
+            />
+            <DirectionFilter value={direction} onChange={setDirection} />
+            <CurveFilter value={curve} onChange={setCurve} />
+            <SwitchFilter
+              value={unidirectional}
+              onChange={setUnidirectional}
+              label={t('catalogGraphPage.simplifiedSwitchLabel')}
+            />
+            <SwitchFilter
+              value={mergeRelations}
+              onChange={setMergeRelations}
+              label={t('catalogGraphPage.mergeRelationsSwitchLabel')}
+            />
+          </Grid>
+        )}
+        <Grid item xs className={classes.fullHeight}>
+          <Paper className={classes.graphWrapper}>
+            <Typography
+              variant="caption"
+              color="textSecondary"
+              display="block"
+              className={classes.legend}
+            >
+              <ZoomOutMap className="icon" />{' '}
+              {t('catalogGraphPage.zoomOutDescription')}
+            </Typography>
+            <EntityRelationsGraph
+              {...pageProps}
+              rootEntityNames={rootEntityNames}
+              maxDepth={maxDepth}
+              kinds={
+                selectedKinds && selectedKinds.length > 0
+                  ? selectedKinds
+                  : undefined
+              }
+              relations={
+                selectedRelations && selectedRelations.length > 0
+                  ? selectedRelations
+                  : undefined
+              }
+              mergeRelations={mergeRelations}
+              unidirectional={unidirectional}
+              showArrowHeads={showArrowHeads}
+              onNodeClick={onNodeClick}
+              direction={direction}
+              relationPairs={relationPairs}
+              entityFilter={entityFilter}
+              className={classes.graph}
+              zoom="enabled"
+              curve={curve}
+            />
+          </Paper>
+        </Grid>
+      </Grid>
+    </Content>
+  );
+
+  if (headerVariant === 'bui') {
+    return pageContent;
+  }
+
   return (
     <Page themeId="home">
       <Header
         title={t('catalogGraphPage.title')}
-        subtitle={rootEntityNames.map(e => humanizeEntityRef(e)).join(', ')}
+        subtitle={rootEntityNames
+          .map(e => entityPresentationSnapshot(e).primaryTitle)
+          .join(', ')}
       />
-      <Content stretch className={classes.content}>
-        <ContentHeader
-          titleComponent={
-            <ToggleButton
-              value="show filters"
-              selected={showFilters}
-              onChange={() => toggleShowFilters()}
-            >
-              <FilterListIcon /> {t('catalogGraphPage.filterToggleButtonTitle')}
-            </ToggleButton>
-          }
-        >
-          <SupportButton>
-            {t('catalogGraphPage.supportButtonDescription')}
-          </SupportButton>
-        </ContentHeader>
-        <Grid container alignItems="stretch" className={classes.container}>
-          {showFilters && (
-            <Grid item xs={12} lg={2} className={classes.filters}>
-              <MaxDepthFilter value={maxDepth} onChange={setMaxDepth} />
-              <SelectedKindsFilter
-                value={selectedKinds}
-                onChange={setSelectedKinds}
-              />
-              <SelectedRelationsFilter
-                value={selectedRelations}
-                onChange={setSelectedRelations}
-              />
-              <DirectionFilter value={direction} onChange={setDirection} />
-              <CurveFilter value={curve} onChange={setCurve} />
-              <SwitchFilter
-                value={unidirectional}
-                onChange={setUnidirectional}
-                label={t('catalogGraphPage.simplifiedSwitchLabel')}
-              />
-              <SwitchFilter
-                value={mergeRelations}
-                onChange={setMergeRelations}
-                label={t('catalogGraphPage.mergeRelationsSwitchLabel')}
-              />
-            </Grid>
-          )}
-          <Grid item xs className={classes.fullHeight}>
-            <Paper className={classes.graphWrapper}>
-              <Typography
-                variant="caption"
-                color="textSecondary"
-                display="block"
-                className={classes.legend}
-              >
-                <ZoomOutMap className="icon" />{' '}
-                {t('catalogGraphPage.zoomOutDescription')}
-              </Typography>
-              <EntityRelationsGraph
-                {...props}
-                rootEntityNames={rootEntityNames}
-                maxDepth={maxDepth}
-                kinds={
-                  selectedKinds && selectedKinds.length > 0
-                    ? selectedKinds
-                    : undefined
-                }
-                relations={
-                  selectedRelations && selectedRelations.length > 0
-                    ? selectedRelations
-                    : undefined
-                }
-                mergeRelations={mergeRelations}
-                unidirectional={unidirectional}
-                onNodeClick={onNodeClick}
-                direction={direction}
-                relationPairs={relationPairs}
-                entityFilter={entityFilter}
-                className={classes.graph}
-                zoom="enabled"
-                curve={curve}
-              />
-            </Paper>
-          </Grid>
-        </Grid>
-      </Content>
+      {pageContent}
     </Page>
   );
-};
+}
+
+export const CatalogGraphPage = (props: CatalogGraphPageProps) => (
+  <CatalogGraphPageContent {...props} headerVariant="legacy" />
+);
+
+export const NfsCatalogGraphPage = (props: CatalogGraphPageProps) => (
+  <CatalogGraphPageContent {...props} headerVariant="bui" />
+);

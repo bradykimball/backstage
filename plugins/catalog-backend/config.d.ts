@@ -142,16 +142,6 @@ export interface Config {
     }>;
 
     /**
-     * Enables the compatibility layer for relations in returned entities that
-     * ensures that all relations objects have both `target` and `targetRef`.
-     *
-     * Enabling this option significantly increases the memory usage of the
-     * catalog, and slightly reduces performance, but may avoid breaking consumers that
-     * rely on the existence of `target` in the relations objects.
-     */
-    enableRelationsCompatibility?: boolean;
-
-    /**
      * Disables the default backstage processors.
      *
      * Enabling this option allows more complete control of which processors are included
@@ -175,21 +165,26 @@ export interface Config {
     orphanProviderStrategy?: 'keep' | 'delete';
 
     /**
-     * The strategy to use when stitching together the final entities. The default mode is "deferred".
+     * The strategy to use when stitching together the final entities.
      */
-    stitchingStrategy?:
-      | {
-          /** Perform stitching in-band immediately when needed */
-          mode: 'immediate';
-        }
-      | {
-          /** Defer stitching to be performed asynchronously */
-          mode: 'deferred';
-          /** Polling interval for tasks in seconds */
-          pollingInterval?: HumanDuration | string;
-          /** How long to wait for a stitch to complete before giving up in seconds */
-          stitchTimeout?: HumanDuration | string;
-        };
+    stitchingStrategy?: {
+      /** Interval between queue polls. Must be greater than zero. */
+      pollingInterval?: HumanDuration | string;
+      /**
+       * Lease duration before unfinished work can be reclaimed. Must be greater
+       * than zero. This does not cancel an attempt when its lease expires.
+       */
+      stitchTimeout?: HumanDuration | string;
+    };
+
+    /**
+     * The strategy to use when there is a conflict with a location being registered.
+     *
+     * The default value is "reject".
+     *
+     * The "refresh" strategy will refresh the existing location instead of throwing a conflict error.
+     */
+    defaultLocationConflictStrategy?: 'refresh' | 'reject';
 
     /**
      * The interval at which the catalog should process its entities.
@@ -257,5 +252,48 @@ export interface Config {
         priority?: number;
       };
     };
+
+    /**
+     * Settings that control what to do when receiving messages from the SCM
+     * events service.
+     *
+     * @defaultValue false
+     * @remarks
+     *
+     * This is primarily meant to affect builtin providers in the catalog
+     * backend such as the location handler, but other providers and processors
+     * may also read this configuration.
+     *
+     * If set to false, disable all handling of SCM events.
+     *
+     * If set to true, enable all default handling of SCM events. Note that the
+     * set of default handling can change over time.
+     *
+     * You can also configure individual handlers one by one.
+     */
+    scmEvents?:
+      | boolean
+      | {
+          /**
+           * Trigger refreshes (reprocessing) of entities that are affected by an
+           * SCM event. This may include source control file content changes,
+           * repository status changes, etc.
+           *
+           * @defaultValue true
+           */
+          refresh?: boolean;
+          /**
+           * Unregister entities that are deleted as a result of an SCM event.
+           *
+           * @defaultValue true
+           */
+          unregister?: boolean;
+          /**
+           * Move entities that are moved as a result of an SCM event.
+           *
+           * @defaultValue true
+           */
+          move?: boolean;
+        };
   };
 }

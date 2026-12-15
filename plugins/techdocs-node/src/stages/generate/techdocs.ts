@@ -15,7 +15,8 @@
  */
 
 import { Config } from '@backstage/config';
-import path from 'path';
+import fs from 'fs-extra';
+import path from 'node:path';
 import {
   ScmIntegrationRegistry,
   ScmIntegrations,
@@ -26,14 +27,18 @@ import {
   patchIndexPreBuild,
   runCommand,
   storeEtagMetadata,
+  validateInputDirectory,
   validateMkdocsYaml,
 } from './helpers';
 
 import {
   patchMkdocsYmlPreBuild,
+  patchMkdocsYmlWithFontDisabled,
   patchMkdocsYmlWithPlugins,
+  sanitizeMkdocsYml,
 } from './mkdocsPatchers';
 import {
+  ContainerRunnerPullOptions,
   GeneratorBase,
   GeneratorConfig,
   GeneratorOptions,
@@ -53,8 +58,10 @@ export class TechdocsGenerator implements GeneratorBase {
   /**
    * The default docker image (and version) used to generate content. Public
    * and static so that techdocs-node consumers can use the same version.
+   *
+   * See {@link https://hub.docker.com/r/spotify/techdocs/tags} for list of available versions.
    */
-  public static readonly defaultDockerImage = 'spotify/techdocs:v1.2.6';
+  public static readonly defaultDockerImage = 'spotify/techdocs:v1.2.8';
   private readonly logger: LoggerService;
   private readonly containerRunner?: TechDocsContainerRunner;
   private readonly options: GeneratorConfig;
@@ -107,8 +114,36 @@ export class TechdocsGenerator implements GeneratorBase {
       siteOptions,
     );
 
+    // Warn if both config files exist — MkDocs and Backstage resolve them in
+    // different order, so a second file would be silently ignored by one side.
+    const alternateConfigName =
+      path.basename(mkdocsYmlPath) === 'mkdocs.yaml'
+        ? 'mkdocs.yml'
+        : 'mkdocs.yaml';
+    if (await fs.pathExists(path.join(inputDir, alternateConfigName))) {
+      childLogger.warn(
+        `Both mkdocs.yml and mkdocs.yaml found in ${inputDir}; using ${path.basename(
+          mkdocsYmlPath,
+        )}. The other file will be ignored.`,
+      );
+    }
+
     // validate the docs_dir first
     const docsDir = await validateMkdocsYaml(inputDir, content);
+
+    const defaultPlugins = [...(this.options.defaultPlugins ?? [])];
+
+    // Remove unsupported configuration keys and plugins
+    await sanitizeMkdocsYml(
+      mkdocsYmlPath,
+      childLogger,
+      this.options.dangerouslyAllowAdditionalKeys,
+      [
+        ...(this.options.dangerouslyAllowAdditionalPlugins ?? []),
+        ...defaultPlugins,
+      ],
+      this.options.dangerouslyAllowAdditionalExtensions,
+    );
 
     if (parsedLocationAnnotation) {
       await patchMkdocsYmlPreBuild(
@@ -123,9 +158,11 @@ export class TechdocsGenerator implements GeneratorBase {
       await patchIndexPreBuild({ inputDir, logger: childLogger, docsDir });
     }
 
-    // patch the list of mkdocs plugins
-    const defaultPlugins = this.options.defaultPlugins ?? [];
+    // Validate that no symlinks in the input directory point outside it. MkDocs
+    // extensions can access files throughout the input directory, not just docs_dir.
+    await validateInputDirectory(inputDir);
 
+    // patch the list of mkdocs plugins
     if (
       !this.options.omitTechdocsCoreMkdocsPlugin &&
       !defaultPlugins.includes('techdocs-core')
@@ -134,6 +171,9 @@ export class TechdocsGenerator implements GeneratorBase {
     }
 
     await patchMkdocsYmlWithPlugins(mkdocsYmlPath, childLogger, defaultPlugins);
+    if (this.options.disableExternalFonts) {
+      await patchMkdocsYmlWithFontDisabled(mkdocsYmlPath, childLogger);
+    }
 
     // Directories to bind on container
     const mountDirs = {
@@ -146,7 +186,14 @@ export class TechdocsGenerator implements GeneratorBase {
         case 'local':
           await runCommand({
             command: 'mkdocs',
-            args: ['build', '-d', outputDir, '-v'],
+            args: [
+              'build',
+              '-f',
+              path.relative(inputDir, mkdocsYmlPath),
+              '-d',
+              outputDir,
+              '-v',
+            ],
             options: {
               cwd: inputDir,
             },
@@ -162,7 +209,13 @@ export class TechdocsGenerator implements GeneratorBase {
           await containerRunner.runContainer({
             imageName:
               this.options.dockerImage ?? TechdocsGenerator.defaultDockerImage,
-            args: ['build', '-d', '/output'],
+            args: [
+              'build',
+              '-f',
+              `/input/${path.basename(mkdocsYmlPath)}`,
+              '-d',
+              '/output',
+            ],
             logStream,
             mountDirs,
             workingDir: '/input',
@@ -170,6 +223,7 @@ export class TechdocsGenerator implements GeneratorBase {
             // write to, otherwise they will just fail trying to write to /
             envVars: { HOME: '/tmp' },
             pullImage: this.options.pullImage,
+            pullOptions: this.options.pullOptions,
             defaultUser: runAsDefaultUser,
           });
           childLogger.info(
@@ -201,6 +255,7 @@ export class TechdocsGenerator implements GeneratorBase {
     await createOrUpdateMetadata(
       path.join(outputDir, 'techdocs_metadata.json'),
       childLogger,
+      'mkdocs',
     );
 
     // Add etag of the prepared tree to techdocs_metadata.json
@@ -236,6 +291,9 @@ export function readGeneratorConfig(
       'docker',
     dockerImage: config.getOptionalString('techdocs.generator.dockerImage'),
     pullImage: config.getOptionalBoolean('techdocs.generator.pullImage'),
+    pullOptions: config.getOptional<ContainerRunnerPullOptions>(
+      'techdocs.generator.pullOptions',
+    ),
     omitTechdocsCoreMkdocsPlugin: config.getOptionalBoolean(
       'techdocs.generator.mkdocs.omitTechdocsCorePlugin',
     ),
@@ -244,6 +302,18 @@ export function readGeneratorConfig(
     ),
     defaultPlugins: config.getOptionalStringArray(
       'techdocs.generator.mkdocs.defaultPlugins',
+    ),
+    dangerouslyAllowAdditionalKeys: config.getOptionalStringArray(
+      'techdocs.generator.mkdocs.dangerouslyAllowAdditionalKeys',
+    ),
+    dangerouslyAllowAdditionalPlugins: config.getOptionalStringArray(
+      'techdocs.generator.mkdocs.dangerouslyAllowAdditionalPlugins',
+    ),
+    dangerouslyAllowAdditionalExtensions: config.getOptionalStringArray(
+      'techdocs.generator.mkdocs.dangerouslyAllowAdditionalExtensions',
+    ),
+    disableExternalFonts: config.getOptionalBoolean(
+      'techdocs.generator.mkdocs.disableExternalFonts',
     ),
   };
 }

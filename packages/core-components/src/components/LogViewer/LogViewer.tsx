@@ -28,6 +28,14 @@ const RealLogViewer = lazy(() =>
  */
 export interface LogViewerProps {
   /**
+   * Callback function to handle the download log action, and show the download button.
+   */
+  onDownloadLog?: () => void;
+  /**
+   * Callback function to handle the copy log action, and show the copy button.
+   */
+  onCopyLog?: () => void | Promise<void>;
+  /**
    * The text of the logs to display.
    *
    * The LogViewer component is optimized for appending content at the end of the text.

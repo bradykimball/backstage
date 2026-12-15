@@ -15,12 +15,8 @@
  */
 
 import { useAnalyticsContext } from './AnalyticsContext';
-import {
-  analyticsApiRef,
-  AnalyticsTracker,
-  AnalyticsApi,
-  useApi,
-} from '../apis';
+import { analyticsApiRef, AnalyticsTracker, AnalyticsApi } from '../apis';
+import { useApi } from '../apis/system/useApi';
 import { useRef } from 'react';
 import { Tracker } from './Tracker';
 

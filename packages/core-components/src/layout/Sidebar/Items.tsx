@@ -45,12 +45,15 @@ import {
   ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   MouseEvent,
   ChangeEvent,
   ReactElement,
   createElement,
+  TouchEvent,
 } from 'react';
 
 import {
@@ -115,6 +118,17 @@ const makeSidebarStyles = (sidebarConfig: SidebarConfig) =>
         textAlign: 'inherit',
         font: 'inherit',
         textTransform: 'none',
+      },
+      itemIcon: {
+        display: 'inline-flex',
+        fontSize: theme.typography.fontSize,
+        lineHeight: 0,
+        '& svg': {
+          width: '1.5em',
+          height: '1.5em',
+          fontSize: 'inherit',
+          flexShrink: 0,
+        },
       },
       closed: {
         width: sidebarConfig.drawerWidthClosed,
@@ -341,8 +355,8 @@ export const WorkaroundNavLink = forwardRef<
   let { pathname: toPathname } = useResolvedPath(to);
 
   if (!caseSensitive) {
-    locationPathname = locationPathname.toLocaleLowerCase('en-US');
-    toPathname = toPathname.toLocaleLowerCase('en-US');
+    locationPathname = locationPathname.toLowerCase();
+    toPathname = toPathname.toLowerCase();
   }
 
   let isActive = locationPathname === toPathname;
@@ -401,7 +415,9 @@ const SidebarItemBase = forwardRef<
 
   const displayItemIcon = (
     <Box style={divStyle}>
-      <Icon fontSize="small" />
+      <Box component="span" className={classes.itemIcon}>
+        <Icon fontSize="inherit" />
+      </Box>
       {!isOpen && hasSubmenu ? <ArrowRightIcon fontSize="small" /> : <></>}
     </Box>
   );
@@ -502,7 +518,7 @@ const SidebarItemWithSubmenu = ({
 }: SidebarItemBaseProps & {
   children: ReactElement<SidebarSubmenuProps>;
 }) => {
-  const { sidebarConfig } = useContext(SidebarConfigContext);
+  const { sidebarConfig, submenuConfig } = useContext(SidebarConfigContext);
   const classes = useMemoStyles(sidebarConfig);
   const [isHoveredOn, setIsHoveredOn] = useState(false);
   const location = useLocation();
@@ -510,12 +526,32 @@ const SidebarItemWithSubmenu = ({
   const isSmallScreen = useMediaQuery((theme: Theme) =>
     theme.breakpoints.down('sm'),
   );
+  const closeTimerRef = useRef<number>();
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleMouseEnter = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = undefined;
+    }
     setIsHoveredOn(true);
   };
-  const handleMouseLeave = () => {
-    setIsHoveredOn(false);
+  const handleMouseLeave = (event: MouseEvent | TouchEvent) => {
+    if (event.type === 'mouseleave' && submenuConfig.defaultCloseDelayMs > 0) {
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = undefined;
+        setIsHoveredOn(false);
+      }, submenuConfig.defaultCloseDelayMs);
+    } else {
+      setIsHoveredOn(false);
+    }
   };
 
   const arrowIcon = () => {

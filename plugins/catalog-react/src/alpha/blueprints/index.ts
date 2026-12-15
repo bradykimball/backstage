@@ -21,10 +21,19 @@ export {
   type EntityContentLayoutProps,
 } from './EntityContentLayoutBlueprint';
 export { EntityHeaderBlueprint } from './EntityHeaderBlueprint';
-export { defaultEntityContentGroups } from './extensionData';
+export {
+  EntityHeaderLayoutBlueprint,
+  type EntityHeaderLayoutProps,
+} from './EntityHeaderLayoutBlueprint';
+export {
+  defaultEntityContentGroups,
+  defaultEntityContentGroupDefinitions,
+  type EntityContentGroupDefinitions,
+} from './extensionData';
 export type { EntityCardType } from './extensionData';
 export {
   EntityContextMenuItemBlueprint,
+  type EntityContextMenuItemData,
   type EntityContextMenuItemParams,
   type UseProps,
 } from './EntityContextMenuItemBlueprint';

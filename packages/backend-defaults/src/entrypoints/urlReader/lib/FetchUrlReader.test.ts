@@ -20,12 +20,10 @@ import {
   mockServices,
   registerMswTestHooks,
 } from '@backstage/backend-test-utils';
-import { rest } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { FetchUrlReader } from './FetchUrlReader';
 import { DefaultReadTreeResponseFactory } from './tree';
-
-const fetchUrlReader = new FetchUrlReader();
 
 describe('FetchUrlReader', () => {
   const worker = setupServer();
@@ -38,48 +36,50 @@ describe('FetchUrlReader', () => {
 
   beforeEach(() => {
     worker.use(
-      rest.get('https://backstage.io/some-resource', (req, res, ctx) => {
-        if (req.headers.get('if-none-match') === 'foo') {
-          return res(
-            ctx.status(304),
-            ctx.set('Content-Type', 'text/plain'),
-            ctx.set('etag', 'foo'),
-          );
+      http.get('https://backstage.io/some-resource', ({ request }) => {
+        if (request.headers.get('if-none-match') === 'foo') {
+          return new HttpResponse(null, {
+            status: 304,
+            headers: {
+              'Content-Type': 'text/plain',
+              etag: 'foo',
+            },
+          });
         }
 
         if (
-          req.headers.get('if-modified-since') &&
-          new Date(req.headers.get('if-modified-since') ?? '') <
+          request.headers.get('if-modified-since') &&
+          new Date(request.headers.get('if-modified-since') ?? '') <
             new Date('2021-01-01T00:00:00Z')
         ) {
-          return res(
-            ctx.status(304),
-            ctx.set('Content-Type', 'text/plain'),
-            ctx.set(
-              'last-modified',
-              new Date('2021-01-01T00:00:00Z').toUTCString(),
-            ),
-          );
+          return new HttpResponse(null, {
+            status: 304,
+            headers: {
+              'Content-Type': 'text/plain',
+              'last-modified': new Date('2021-01-01T00:00:00Z').toUTCString(),
+            },
+          });
         }
 
-        return res(
-          ctx.status(200),
-          ctx.set('Content-Type', 'text/plain'),
-          ctx.set('etag', 'foo'),
-          ctx.body('content foo'),
-        );
+        return new HttpResponse('content foo', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/plain',
+            etag: 'foo',
+          },
+        });
       }),
     );
 
     worker.use(
-      rest.get('https://backstage.io/not-exists', (_req, res, ctx) => {
-        return res(ctx.status(404));
+      http.get('https://backstage.io/not-exists', () => {
+        return new HttpResponse(null, { status: 404 });
       }),
     );
 
     worker.use(
-      rest.get('https://backstage.io/error', (_req, res, ctx) => {
-        return res(ctx.status(500), ctx.body('An internal error occurred'));
+      http.get('https://backstage.io/error', () => {
+        return new HttpResponse('An internal error occurred', { status: 500 });
       }),
     );
   });
@@ -147,6 +147,53 @@ describe('FetchUrlReader', () => {
     expect(predicate(new URL('https://http.org'))).toBe(false);
   });
 
+  it('factory predicate only matches configured paths at segment boundaries', () => {
+    const entries = FetchUrlReader.factory({
+      config: new ConfigReader({
+        backend: {
+          reading: {
+            allow: [
+              { host: 'no-slash.example.com', paths: ['/allowed'] },
+              { host: 'slash.example.com', paths: ['/allowed/'] },
+              { host: 'root.example.com', paths: ['/'] },
+            ],
+          },
+        },
+      }),
+      logger: mockServices.logger.mock(),
+      treeResponseFactory: DefaultReadTreeResponseFactory.create({
+        config: new ConfigReader({}),
+      }),
+    });
+
+    const [{ predicate }] = entries;
+
+    expect(predicate(new URL('https://no-slash.example.com/allowed'))).toBe(
+      true,
+    );
+    expect(
+      predicate(new URL('https://no-slash.example.com/allowed/resource')),
+    ).toBe(true);
+    expect(
+      predicate(new URL('https://no-slash.example.com/allowed-sibling')),
+    ).toBe(false);
+    expect(predicate(new URL('https://no-slash.example.com/allowed2'))).toBe(
+      false,
+    );
+
+    expect(predicate(new URL('https://slash.example.com/allowed'))).toBe(false);
+    expect(predicate(new URL('https://slash.example.com/allowed/'))).toBe(true);
+    expect(
+      predicate(new URL('https://slash.example.com/allowed/resource')),
+    ).toBe(true);
+    expect(
+      predicate(new URL('https://slash.example.com/allowed-sibling')),
+    ).toBe(false);
+
+    expect(predicate(new URL('https://root.example.com/'))).toBe(true);
+    expect(predicate(new URL('https://root.example.com/anything'))).toBe(true);
+  });
+
   it('factory should throw for malformed uri', async () => {
     const buildFactory = (hosts: string[]) => {
       return FetchUrlReader.factory({
@@ -188,6 +235,16 @@ describe('FetchUrlReader', () => {
 
   describe('read', () => {
     it('should return etag from the response', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       const { buffer } = await fetchUrlReader.readUrl(
         'https://backstage.io/some-resource',
       );
@@ -196,12 +253,32 @@ describe('FetchUrlReader', () => {
     });
 
     it('should throw NotFound if server responds with 404', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.readUrl('https://backstage.io/not-exists'),
       ).rejects.toThrow(NotFoundError);
     });
 
     it('should throw Error if server responds with 500', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.readUrl('https://backstage.io/error'),
       ).rejects.toThrow(Error);
@@ -210,6 +287,16 @@ describe('FetchUrlReader', () => {
 
   describe('readUrl', () => {
     it('should throw NotModified if server responds with 304 from etag', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.readUrl('https://backstage.io/some-resource', {
           etag: 'foo',
@@ -218,6 +305,16 @@ describe('FetchUrlReader', () => {
     });
 
     it('should throw NotModified if server responds with 304 from lastModifiedAfter', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.readUrl('https://backstage.io/some-resource', {
           lastModifiedAfter: new Date('2020-01-01T00:00:00Z'),
@@ -229,13 +326,23 @@ describe('FetchUrlReader', () => {
       expect.assertions(1);
 
       worker.use(
-        rest.get(
+        http.get(
           'https://backstage.io/requires-authentication',
-          (req, res, ctx) => {
-            expect(req.headers.get('authorization')).toBe('Bearer mytoken');
-            return res(ctx.status(200));
+          ({ request }) => {
+            expect(request.headers.get('authorization')).toBe('Bearer mytoken');
+            return new HttpResponse(null, { status: 200 });
           },
         ),
+      );
+
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
       );
 
       await fetchUrlReader.readUrl(
@@ -247,6 +354,16 @@ describe('FetchUrlReader', () => {
     });
 
     it('should return etag from the response', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       const response = await fetchUrlReader.readUrl(
         'https://backstage.io/some-resource',
       );
@@ -255,20 +372,339 @@ describe('FetchUrlReader', () => {
     });
 
     it('should throw NotFound if server responds with 404', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.readUrl('https://backstage.io/not-exists'),
       ).rejects.toThrow(NotFoundError);
     });
 
     it('should throw Error if server responds with 500', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.readUrl('https://backstage.io/error'),
       ).rejects.toThrow(Error);
+    });
+
+    it('should block redirects to disallowed hosts to prevent SSRF', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/redirect', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: 'https://evil.com/steal-data' },
+          });
+        }),
+      );
+
+      await expect(
+        reader.readUrl('https://backstage.io/redirect'),
+      ).rejects.toThrow(/not allowed/);
+    });
+
+    it('should allow redirects to allowed hosts', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/redirect', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: 'https://backstage.io/some-resource' },
+          });
+        }),
+      );
+
+      const response = await reader.readUrl('https://backstage.io/redirect');
+      expect((await response.buffer()).toString()).toBe('content foo');
+    });
+
+    it('should block initial requests to disallowed hosts', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      await expect(
+        reader.readUrl('https://evil.com/steal-data'),
+      ).rejects.toThrow(/not allowed/);
+    });
+
+    it('should handle relative redirect locations', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/old-path', () => {
+          return new HttpResponse(null, {
+            status: 301,
+            headers: { location: '/some-resource' },
+          });
+        }),
+      );
+
+      const response = await reader.readUrl('https://backstage.io/old-path');
+      expect((await response.buffer()).toString()).toBe('content foo');
+    });
+
+    it('should handle relative redirect locations with ../', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/deep/nested/path', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '../../some-resource' },
+          });
+        }),
+      );
+
+      const response = await reader.readUrl(
+        'https://backstage.io/deep/nested/path',
+      );
+      expect((await response.buffer()).toString()).toBe('content foo');
+    });
+
+    it('should follow multiple redirect hops', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/hop1', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/hop2' },
+          });
+        }),
+        http.get('https://backstage.io/hop2', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/hop3' },
+          });
+        }),
+        http.get('https://backstage.io/hop3', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/some-resource' },
+          });
+        }),
+      );
+
+      const response = await reader.readUrl('https://backstage.io/hop1');
+      expect((await response.buffer()).toString()).toBe('content foo');
+    });
+
+    it('should reject when max redirects exceeded', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      // Create a chain of 6 redirects (exceeds MAX_REDIRECTS of 5)
+      worker.use(
+        http.get('https://backstage.io/loop0', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/loop1' },
+          });
+        }),
+        http.get('https://backstage.io/loop1', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/loop2' },
+          });
+        }),
+        http.get('https://backstage.io/loop2', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/loop3' },
+          });
+        }),
+        http.get('https://backstage.io/loop3', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/loop4' },
+          });
+        }),
+        http.get('https://backstage.io/loop4', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/loop5' },
+          });
+        }),
+        http.get('https://backstage.io/loop5', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/loop6' },
+          });
+        }),
+      );
+
+      await expect(
+        reader.readUrl('https://backstage.io/loop0'),
+      ).rejects.toThrow(/Too many redirects/);
+    });
+
+    it('should block redirect to disallowed host mid-chain', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/hop1', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/hop2' },
+          });
+        }),
+        http.get('https://backstage.io/hop2', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: 'https://evil.com/steal' },
+          });
+        }),
+      );
+
+      await expect(reader.readUrl('https://backstage.io/hop1')).rejects.toThrow(
+        /not allowed/,
+      );
+    });
+
+    it('should handle 307 and 308 redirects', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/temp-redirect', () => {
+          return new HttpResponse(null, {
+            status: 307,
+            headers: { location: '/some-resource' },
+          });
+        }),
+      );
+
+      const response = await reader.readUrl(
+        'https://backstage.io/temp-redirect',
+      );
+      expect((await response.buffer()).toString()).toBe('content foo');
+    });
+
+    it('should validate paths in redirect targets', async () => {
+      const reader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io', paths: ['/allowed/'] }],
+            },
+          },
+        }),
+      );
+
+      worker.use(
+        http.get('https://backstage.io/allowed/start', () => {
+          return new HttpResponse(null, {
+            status: 302,
+            headers: { location: '/forbidden/path' },
+          });
+        }),
+      );
+
+      await expect(
+        reader.readUrl('https://backstage.io/allowed/start'),
+      ).rejects.toThrow(/not allowed/);
     });
   });
 
   describe('search', () => {
     it('should return a file', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       const data = await fetchUrlReader.search(
         `https://backstage.io/some-resource`,
         { etag: 'etag' },
@@ -280,6 +716,16 @@ describe('FetchUrlReader', () => {
     });
 
     it('should return an empty list of file if not found', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       const data = await fetchUrlReader.search(
         `https://backstage.io/not-exists`,
         { etag: 'etag' },
@@ -289,6 +735,16 @@ describe('FetchUrlReader', () => {
     });
 
     it('throws if given URL with wildcard', async () => {
+      const fetchUrlReader = FetchUrlReader.fromConfig(
+        new ConfigReader({
+          backend: {
+            reading: {
+              allow: [{ host: 'backstage.io' }],
+            },
+          },
+        }),
+      );
+
       await expect(
         fetchUrlReader.search(`https://backstage.io/some-resource*`, {
           etag: 'etag',

@@ -15,14 +15,14 @@
  */
 
 import fs from 'fs-extra';
-import { resolve as resolvePath, dirname } from 'path';
+import { resolve as resolvePath, dirname } from 'node:path';
 
 import {
   BackendFeature,
   RootConfigService,
   RootLoggerService,
 } from '@backstage/backend-plugin-api';
-import { BackstagePackageJson } from '@backstage/cli-node';
+import type { BackstagePackageJson } from '@backstage/cli-node';
 import { isError } from '@backstage/errors';
 
 const DETECTED_PACKAGE_ROLES = [

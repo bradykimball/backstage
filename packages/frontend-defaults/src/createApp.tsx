@@ -14,11 +14,17 @@
  * limitations under the License.
  */
 
-import { JSX, lazy, ReactNode, Suspense } from 'react';
+import {
+  JSX,
+  lazy,
+  ReactNode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   ConfigApi,
-  coreExtensionData,
-  ExtensionFactoryMiddleware,
   FrontendFeature,
   FrontendFeatureLoader,
 } from '@backstage/frontend-plugin-api';
@@ -30,9 +36,14 @@ import { overrideBaseUrlConfigs } from '../../core-app-api/src/app/overrideBaseU
 import { ConfigReader } from '@backstage/config';
 import {
   CreateAppRouteBinder,
-  createSpecializedApp,
+  ExtensionFactoryMiddleware,
+  FinalizedSpecializedApp,
+  prepareSpecializedApp,
+  PreparedSpecializedApp,
   FrontendPluginInfoResolver,
 } from '@backstage/frontend-app-api';
+// eslint-disable-next-line @backstage/no-relative-monorepo-imports
+import type { CreateSpecializedAppInternalOptions } from '../../frontend-app-api/src/wiring/prepareSpecializedApp';
 import appPlugin from '@backstage/plugin-app';
 import { discoverAvailableFeatures } from './discovery';
 import { resolveAsyncFeatures } from './resolution';
@@ -58,17 +69,6 @@ export interface CreateAppOptions {
    * Advanced, more rarely used options.
    */
   advanced?: {
-    /**
-     * If set to true, the system will silently accept and move on if
-     * encountering config for extensions that do not exist. The default is to
-     * reject such config to help catch simple mistakes.
-     *
-     * This flag can be useful in some scenarios where you have a dynamic set of
-     * extensions enabled at different times, but also increases the risk of
-     * accidentally missing e.g. simple typos in your config.
-     */
-    allowUnknownExtensionConfig?: boolean;
-
     /**
      * Sets a custom config loader, replacing the builtin one.
      *
@@ -130,23 +130,26 @@ export function createApp(options?: CreateAppOptions): {
       features: [...discoveredFeaturesAndLoaders, ...(options?.features ?? [])],
     });
 
-    const app = createSpecializedApp({
+    // Handed over synchronously while the app is being prepared, so it is
+    // already the real teardown by the time anything renders.
+    let disposeApp: () => void = () => {};
+    const preparedApp = prepareSpecializedApp({
       features: [appPlugin, ...loadedFeatures],
       config,
       bindRoutes: options?.bindRoutes,
       advanced: options?.advanced,
-    });
+      __internal: {
+        onDispose: dispose => {
+          disposeApp = dispose;
+        },
+      },
+    } as CreateSpecializedAppInternalOptions);
 
-    const errorPage = maybeCreateErrorPage(app);
-    if (errorPage) {
-      return { default: () => errorPage };
-    }
-
-    const rootEl = app.tree.root.instance!.getData(
-      coreExtensionData.reactElement,
-    );
-
-    return { default: () => rootEl };
+    return {
+      default: () => (
+        <PreparedAppRoot preparedApp={preparedApp} dispose={disposeApp} />
+      ),
+    };
   }
 
   const LazyApp = lazy(appLoader);
@@ -160,4 +163,54 @@ export function createApp(options?: CreateAppOptions): {
       );
     },
   };
+}
+
+function PreparedAppRoot(props: {
+  preparedApp: PreparedSpecializedApp;
+  dispose: () => void;
+}): JSX.Element {
+  const { preparedApp, dispose } = props;
+  const mountedDisposeRef = useRef<() => void>();
+  const bootstrapApp = preparedApp.getBootstrapApp();
+  const [finalized, setFinalized] = useState<{
+    preparedApp: PreparedSpecializedApp;
+    app: FinalizedSpecializedApp;
+  }>();
+
+  useEffect(
+    () => preparedApp.onFinalized(app => setFinalized({ preparedApp, app })),
+    [preparedApp],
+  );
+  const finalizedApp =
+    finalized?.preparedApp === preparedApp ? finalized.app : undefined;
+
+  // The app owns browser resources for as long as it is mounted, most notably
+  // the `popstate` listener behind app navigation, so unmounting the React root
+  // releases them.
+  //
+  // Fast Refresh can preserve this component while replacing the app. Track
+  // which app owns the mounted root so that replaying effects for the same app
+  // keeps it alive, while replacing the app releases the previous instance.
+  useEffect(() => {
+    mountedDisposeRef.current = dispose;
+    return () => {
+      mountedDisposeRef.current = undefined;
+      queueMicrotask(() => {
+        if (mountedDisposeRef.current !== dispose) {
+          dispose();
+        }
+      });
+    };
+  }, [dispose]);
+
+  if (!finalizedApp) {
+    return bootstrapApp.element;
+  }
+
+  const errorPage = maybeCreateErrorPage(finalizedApp);
+  if (errorPage) {
+    return errorPage;
+  }
+
+  return finalizedApp.element;
 }

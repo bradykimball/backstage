@@ -27,7 +27,7 @@ jest.mock('@backstage/plugin-scaffolder-node', () => {
 });
 
 import { createPublishBitbucketCloudAction } from './bitbucketCloud';
-import { rest } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
 import { ScmIntegrations } from '@backstage/integration';
@@ -46,6 +46,20 @@ describe('publish:bitbucketCloud', () => {
       ],
     },
   });
+
+  const responseJson = {
+    links: {
+      html: {
+        href: 'https://bitbucket.org/workspace/repo',
+      },
+      clone: [
+        {
+          name: 'https',
+          href: 'https://bitbucket.org/workspace/cloneurl',
+        },
+      ],
+    },
+  };
 
   const integrations = ScmIntegrations.fromConfig(config);
   const action = createPublishBitbucketCloudAction({ integrations, config });
@@ -127,32 +141,28 @@ describe('publish:bitbucketCloud', () => {
   it('should call the correct APIs', async () => {
     expect.assertions(2);
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (req, res, ctx) => {
-          expect(req.headers.get('Authorization')).toBe('Basic dTpw');
-          expect(req.body).toEqual({
+        async ({ request }) => {
+          expect(request.headers.get('Authorization')).toBe('Basic dTpw');
+          expect(await request.json()).toEqual({
             is_private: true,
             scm: 'git',
             project: { key: 'project' },
           });
-          return res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
+          return HttpResponse.json({
+            links: {
+              html: {
+                href: 'https://bitbucket.org/workspace/repo',
+              },
+              clone: [
+                {
+                  name: 'https',
                   href: 'https://bitbucket.org/workspace/repo',
                 },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/repo',
-                  },
-                ],
-              },
-            }),
-          );
+              ],
+            },
+          });
         },
       ),
     );
@@ -164,32 +174,28 @@ describe('publish:bitbucketCloud', () => {
     expect.assertions(2);
     const token = 'user-token';
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (req, res, ctx) => {
-          expect(req.headers.get('Authorization')).toBe(`Bearer ${token}`);
-          expect(req.body).toEqual({
+        async ({ request }) => {
+          expect(request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+          expect(await request.json()).toEqual({
             is_private: true,
             scm: 'git',
             project: { key: 'project' },
           });
-          return res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
+          return HttpResponse.json({
+            links: {
+              html: {
+                href: 'https://bitbucket.org/workspace/repo',
+              },
+              clone: [
+                {
+                  name: 'https',
                   href: 'https://bitbucket.org/workspace/repo',
                 },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/repo',
-                  },
-                ],
-              },
-            }),
-          );
+              ],
+            },
+          });
         },
       ),
     );
@@ -204,26 +210,9 @@ describe('publish:bitbucketCloud', () => {
 
   it('should call initAndPush with the correct values', async () => {
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
-                  href: 'https://bitbucket.org/workspace/repo',
-                },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/cloneurl',
-                  },
-                ],
-              },
-            }),
-          ),
+        () => HttpResponse.json(responseJson),
       ),
     );
 
@@ -241,26 +230,9 @@ describe('publish:bitbucketCloud', () => {
 
   it('should call initAndPush with the correct default branch', async () => {
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
-                  href: 'https://bitbucket.org/workspace/repo',
-                },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/cloneurl',
-                  },
-                ],
-              },
-            }),
-          ),
+        () => HttpResponse.json(responseJson),
       ),
     );
 
@@ -308,26 +280,9 @@ describe('publish:bitbucketCloud', () => {
     });
 
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
-                  href: 'https://bitbucket.org/workspace/repo',
-                },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/cloneurl',
-                  },
-                ],
-              },
-            }),
-          ),
+        () => HttpResponse.json(responseJson),
       ),
     );
 
@@ -366,26 +321,9 @@ describe('publish:bitbucketCloud', () => {
     });
 
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
-                  href: 'https://bitbucket.org/workspace/repo',
-                },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/cloneurl',
-                  },
-                ],
-              },
-            }),
-          ),
+        () => HttpResponse.json(responseJson),
       ),
     );
 
@@ -404,26 +342,9 @@ describe('publish:bitbucketCloud', () => {
 
   it('should call outputs with the correct urls', async () => {
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
-                  href: 'https://bitbucket.org/workspace/repo',
-                },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/cloneurl',
-                  },
-                ],
-              },
-            }),
-          ),
+        () => HttpResponse.json(responseJson),
       ),
     );
 
@@ -441,26 +362,9 @@ describe('publish:bitbucketCloud', () => {
 
   it('should call outputs with the correct urls with correct default branch', async () => {
     server.use(
-      rest.post(
+      http.post(
         'https://api.bitbucket.org/2.0/repositories/workspace/repo',
-        (_, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.set('Content-Type', 'application/json'),
-            ctx.json({
-              links: {
-                html: {
-                  href: 'https://bitbucket.org/workspace/repo',
-                },
-                clone: [
-                  {
-                    name: 'https',
-                    href: 'https://bitbucket.org/workspace/cloneurl',
-                  },
-                ],
-              },
-            }),
-          ),
+        () => HttpResponse.json(responseJson),
       ),
     );
 
@@ -480,5 +384,71 @@ describe('publish:bitbucketCloud', () => {
       'repoContentsUrl',
       'https://bitbucket.org/workspace/repo/src/main',
     );
+  });
+
+  it('should call initAndPush with username and token credentials', async () => {
+    const tokenConfig = new ConfigReader({
+      integrations: {
+        bitbucketCloud: [
+          {
+            username: 'test-user',
+            token: 'api-token-123',
+          },
+        ],
+      },
+    });
+
+    const tokenIntegrations = ScmIntegrations.fromConfig(tokenConfig);
+    const tokenAction = createPublishBitbucketCloudAction({
+      integrations: tokenIntegrations,
+      config: tokenConfig,
+    });
+
+    server.use(
+      http.post(
+        'https://api.bitbucket.org/2.0/repositories/workspace/repo',
+        () => HttpResponse.json(responseJson),
+      ),
+    );
+
+    await tokenAction.handler(mockContext);
+
+    expect(initRepoAndPush).toHaveBeenCalledWith({
+      dir: mockContext.workspacePath,
+      remoteUrl: 'https://bitbucket.org/workspace/cloneurl',
+      defaultBranch: 'master',
+      auth: {
+        username: 'x-bitbucket-api-token-auth',
+        password: 'api-token-123',
+      },
+      logger: mockContext.logger,
+      gitAuthorInfo: {},
+    });
+  });
+
+  it('should call initAndPush with token passed through ctx.input', async () => {
+    server.use(
+      http.post(
+        'https://api.bitbucket.org/2.0/repositories/workspace/repo',
+        () => HttpResponse.json(responseJson),
+      ),
+    );
+
+    await action.handler({
+      ...mockContext,
+      input: {
+        ...mockContext.input,
+        token: 'input-token-override',
+      },
+    });
+
+    expect(initRepoAndPush).toHaveBeenCalledWith({
+      dir: mockContext.workspacePath,
+      remoteUrl: 'https://bitbucket.org/workspace/cloneurl',
+      defaultBranch: 'master',
+      auth: { username: 'x-token-auth', password: 'input-token-override' },
+      logger: mockContext.logger,
+      gitAuthorInfo: {},
+    });
   });
 });

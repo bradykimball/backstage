@@ -31,6 +31,8 @@ import type {
   V1Service,
   V1StatefulSet,
   V1Secret,
+  V1PersistentVolume,
+  V1PersistentVolumeClaim,
 } from '@kubernetes/client-node';
 import { Entity } from '@backstage/catalog-model';
 
@@ -129,6 +131,7 @@ export type FetchResponse =
   | PodFetchResponse
   | ServiceFetchResponse
   | ConfigMapFetchResponse
+  | SecretFetchResponse
   | DeploymentFetchResponse
   | LimitRangeFetchResponse
   | ResourceQuotaFetchResponse
@@ -141,7 +144,9 @@ export type FetchResponse =
   | StatefulSetsFetchResponse
   | DaemonSetsFetchResponse
   | PodStatusFetchResponse
-  | SecretsFetchResponse;
+  | SecretsFetchResponse
+  | PersistentVolumeFetchResponse
+  | PersistentVolumeClaimsFetchResponse;
 
 /** @public */
 export interface PodFetchResponse {
@@ -159,6 +164,12 @@ export interface ServiceFetchResponse {
 export interface ConfigMapFetchResponse {
   type: 'configmaps';
   resources: Array<V1ConfigMap>;
+}
+
+/** @public */
+export interface SecretFetchResponse {
+  type: 'secrets';
+  resources: Array<V1Secret>;
 }
 
 /** @public */
@@ -240,6 +251,18 @@ export interface SecretsFetchResponse {
 }
 
 /** @public */
+export interface PersistentVolumeFetchResponse {
+  type: 'persistentvolumes';
+  resources: Array<V1PersistentVolume>;
+}
+
+/** @public */
+export interface PersistentVolumeClaimsFetchResponse {
+  type: 'persistentvolumeclaims';
+  resources: Array<V1PersistentVolumeClaim>;
+}
+
+/** @public */
 export type KubernetesFetchError = StatusError | RawFetchError;
 
 /** @public */
@@ -297,10 +320,72 @@ export interface DeploymentResources {
 export interface GroupedResponses extends DeploymentResources {
   services: V1Service[];
   configMaps: V1ConfigMap[];
+  secrets: V1Secret[];
   ingresses: V1Ingress[];
   jobs: V1Job[];
   cronJobs: V1CronJob[];
   customResources: any[];
   statefulsets: V1StatefulSet[];
   daemonSets: V1DaemonSet[];
+  persistentVolumes: V1PersistentVolume[];
+  persistentVolumeClaims: V1PersistentVolumeClaim[];
+}
+
+/**
+ * Kubernetes watch event types from the API
+ * @public
+ */
+export type KubernetesWatchEventType =
+  | 'ADDED'
+  | 'MODIFIED'
+  | 'DELETED'
+  | 'BOOKMARK'
+  | 'ERROR';
+
+/**
+ * Watch event emitted by the Kubernetes watch stream
+ * @public
+ */
+export type KubernetesWatchEvent =
+  | {
+      type: Exclude<KubernetesWatchEventType, 'ERROR'>;
+      object: JsonObject;
+      resourceVersion?: string;
+    }
+  | {
+      type: 'ERROR';
+      error: KubernetesFetchError;
+    };
+
+/**
+ * Options for watching Kubernetes resources
+ * @public
+ */
+export interface KubernetesWatchOptions {
+  /** Namespace to watch resources in (optional for cluster-scoped resources) */
+  namespace?: string;
+  /** Label selector to filter resources */
+  labelSelector?: string;
+  /** Resource version to start watching from */
+  resourceVersion?: string;
+  /** Timeout in seconds for the watch operation */
+  timeoutSeconds?: number;
+  /** Allow watch bookmarks (for efficient resource version tracking) */
+  allowWatchBookmarks?: boolean;
+  /**
+   * When true, the watch stream begins with synthetic events that reproduce
+   * the current state of the collection, followed by a bookmark with the
+   * annotation `k8s.io/initial-events-end`. Requires `allowWatchBookmarks`
+   * and `resourceVersionMatch` set to `'NotOlderThan'`.
+   * See KEP-3157 (watch-list). Supported in Kubernetes 1.32+ (Beta).
+   */
+  sendInitialEvents?: boolean;
+  /**
+   * How the resourceVersion constraint is applied. Set to `'NotOlderThan'`
+   * when using `sendInitialEvents` so the server can serve from its watch
+   * cache rather than quorum-reading etcd.
+   */
+  resourceVersionMatch?: 'NotOlderThan' | 'Exact';
+  /** AbortSignal to cancel the watch from outside the iteration loop */
+  signal?: AbortSignal;
 }

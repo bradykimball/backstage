@@ -16,9 +16,18 @@
 
 import { IncrementalIngestionEngine } from './IncrementalIngestionEngine';
 import { IterationEngineOptions } from '../types';
-import { performance } from 'perf_hooks';
+import { performance } from 'node:perf_hooks';
+import { metricsServiceMock } from '@backstage/backend-test-utils/alpha';
 
-jest.setTimeout(60_000);
+jest.mock('node:perf_hooks', () => ({
+  performance: {
+    now: jest.fn(),
+  },
+}));
+
+const mockPerformanceNow = performance.now as jest.MockedFunction<
+  typeof performance.now
+>;
 
 describe('IncrementalIngestionEngine - Burst Length', () => {
   const createMockProvider = () => ({
@@ -50,6 +59,10 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
       child: jest.fn().mockReturnThis(),
     } as any);
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('should respect burst length and stop burst when time limit exceeded', async () => {
     const mockProvider = createMockProvider();
     const mockManager = createMockManager();
@@ -60,25 +73,27 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
       provider: mockProvider,
       manager: mockManager,
       connection: mockConnection,
-      burstLength: { milliseconds: 100 }, // Short burst length for testing
+      burstLength: { milliseconds: 100 },
       restLength: { minutes: 1 },
       logger: mockLogger,
       ready: Promise.resolve(),
+      metrics: metricsServiceMock.mock(),
     };
 
     const engine = new IncrementalIngestionEngine(options);
 
     let callCount = 0;
+    // Simulate time advancing: start at 1000, each call advances 40ms
+    let currentTime = 1000;
+    mockPerformanceNow.mockImplementation(() => currentTime);
+
     mockProvider.around.mockImplementation(async fn => {
       await fn({});
     });
 
-    // Mock provider.next to return multiple batches that never complete
-    // Each call takes some time to simulate real processing
     mockProvider.next.mockImplementation(async () => {
       callCount++;
-      // Add a small delay to ensure we exceed burst length
-      await new Promise(resolve => setTimeout(resolve, 30));
+      currentTime += 40;
       return {
         done: false,
         entities: [
@@ -94,19 +109,15 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
     });
 
     const signal = new AbortController().signal;
-    const start = performance.now();
 
     const result = await engine.ingestOneBurst('test-ingestion', signal);
 
-    const duration = performance.now() - start;
-
-    // Verify that the burst was stopped due to time limit, not completion
+    // Call 1: time=1040, elapsed=40 < 100 → continue
+    // Call 2: time=1080, elapsed=80 < 100 → continue
+    // Call 3: time=1120, elapsed=120 > 100 → stop
     expect(result).toBe(false);
-    expect(duration).toBeGreaterThanOrEqual(100);
-    expect(duration).toBeLessThan(200);
-    expect(mockProvider.next).toHaveBeenCalledTimes(callCount);
-
-    expect(callCount).toBeGreaterThan(1);
+    expect(mockProvider.next).toHaveBeenCalledTimes(3);
+    expect(callCount).toBe(3);
   });
 
   it('should complete burst normally when provider returns done before burst length', async () => {
@@ -123,15 +134,18 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
       restLength: { minutes: 1 },
       logger: mockLogger,
       ready: Promise.resolve(),
+      metrics: metricsServiceMock.mock(),
     };
 
     const engine = new IncrementalIngestionEngine(options);
+
+    const currentTime = 1000;
+    mockPerformanceNow.mockImplementation(() => currentTime);
 
     mockProvider.around.mockImplementation(async fn => {
       await fn({});
     });
 
-    // Mock provider.next to return done after first call
     mockProvider.next.mockResolvedValueOnce({
       done: true,
       entities: [
@@ -146,13 +160,10 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
     });
 
     const signal = new AbortController().signal;
-    const start = performance.now();
     const result = await engine.ingestOneBurst('test-ingestion', signal);
-    const duration = performance.now() - start;
 
     expect(result).toBe(true);
     expect(mockProvider.next).toHaveBeenCalledTimes(1);
-    expect(duration).toBeLessThan(100); // Should complete quickly since provider returns done immediately
   });
 
   it('should stop burst when time limit is reached', async () => {
@@ -169,18 +180,23 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
       restLength: { minutes: 1 },
       logger: mockLogger,
       ready: Promise.resolve(),
+      metrics: metricsServiceMock.mock(),
     };
 
     const engine = new IncrementalIngestionEngine(options);
 
     let callCount = 0;
+    // Simulate time advancing: start at 1000, each call advances 30ms
+    let currentTime = 1000;
+    mockPerformanceNow.mockImplementation(() => currentTime);
+
     mockProvider.around.mockImplementation(async fn => {
       await fn({});
     });
 
     mockProvider.next.mockImplementation(async () => {
       callCount++;
-      await new Promise(resolve => setTimeout(resolve, 30));
+      currentTime += 30;
       return {
         done: false,
         entities: [
@@ -196,16 +212,145 @@ describe('IncrementalIngestionEngine - Burst Length', () => {
     });
 
     const signal = new AbortController().signal;
-    const start = performance.now();
 
     const result = await engine.ingestOneBurst('test-ingestion', signal);
 
-    const duration = performance.now() - start;
-
+    // Call 1: time=1030, elapsed=30 < 80 → continue
+    // Call 2: time=1060, elapsed=60 < 80 → continue
+    // Call 3: time=1090, elapsed=90 > 80 → stop
     expect(result).toBe(false);
     expect(mockProvider.next).toHaveBeenCalledTimes(3);
     expect(callCount).toBe(3);
-    expect(duration).toBeGreaterThanOrEqual(90);
-    expect(duration).toBeLessThan(120);
+  });
+});
+
+describe('IncrementalIngestionEngine - repeated entity refs', () => {
+  const component = (name: string, version: number) => ({
+    entity: {
+      apiVersion: 'backstage.io/v1alpha1',
+      kind: 'Component',
+      metadata: { name, annotations: { version: String(version) } },
+    },
+  });
+
+  const setup = () => {
+    const provider = {
+      getProviderName: jest.fn().mockReturnValue('test-provider'),
+      next: jest.fn(),
+      around: jest.fn(async fn => fn({})),
+      eventHandler: {
+        onEvent: jest.fn(),
+        supportsEventTopics: jest.fn().mockReturnValue(['test-topic']),
+      },
+    };
+    const manager = {
+      getLastMark: jest.fn().mockResolvedValue(null),
+      createMark: jest.fn().mockResolvedValue(undefined),
+      createMarkEntities: jest.fn().mockResolvedValue(undefined),
+      computeRemoved: jest.fn().mockResolvedValue({ total: 0, removed: [] }),
+      getCurrentIngestionRecord: jest
+        .fn()
+        .mockResolvedValue({ id: 'ingestion', status: 'bursting' }),
+      getFirstMark: jest.fn().mockResolvedValue({ id: 'mark' }),
+      deleteEntityRecordsByRef: jest.fn().mockResolvedValue(undefined),
+    };
+    const connection = {
+      applyMutation: jest.fn().mockResolvedValue(undefined),
+      refresh: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      info: jest.fn(),
+      debug: jest.fn(),
+      error: jest.fn(),
+      warn: jest.fn(),
+      child: jest.fn().mockReturnThis(),
+    };
+    const engine = new IncrementalIngestionEngine({
+      provider,
+      manager: manager as any,
+      connection: connection as any,
+      burstLength: { seconds: 10 },
+      restLength: { minutes: 1 },
+      logger: logger as any,
+      ready: Promise.resolve(),
+      metrics: metricsServiceMock.mock(),
+    });
+    return { engine, provider, manager, connection, logger };
+  };
+
+  const names = (entities: { entity: any }[]) =>
+    entities.map(e => [e.entity.metadata.name, e.entity.metadata.annotations]);
+
+  it('keeps the last candidate for each ref and warns, in bursts and events', async () => {
+    mockPerformanceNow.mockReturnValue(1000);
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const { engine, provider, manager, connection, logger } = setup();
+
+    provider.next.mockResolvedValueOnce({
+      done: true,
+      entities: [
+        component('a', 1),
+        component('b', 1),
+        component('A', 2),
+        component('c', 1),
+        component('b', 2),
+      ],
+    });
+    await engine.ingestOneBurst('ingestion', new AbortController().signal);
+
+    // Each ref keeps its last candidate, at the position of its last occurrence
+    const expected = [
+      ['A', { version: '2' }],
+      ['c', { version: '1' }],
+      ['b', { version: '2' }],
+    ];
+    expect(names(manager.createMarkEntities.mock.calls[0][1])).toEqual(
+      expected,
+    );
+    expect(names(connection.applyMutation.mock.calls[0][0].added)).toEqual(
+      expected,
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0][0]).toContain(
+      'test-provider emitted 2 entity refs more than once within the same batch, in 1 batches',
+    );
+    expect(logger.warn.mock.calls[0][0]).toContain(
+      'Examples: component:default/a, component:default/b',
+    );
+
+    // Within the warning interval, repeats are only logged at debug level
+    const event = (name: string) => ({
+      type: 'delta',
+      added: [component(name, 1), component(name, 2)],
+      removed: [],
+    });
+    provider.eventHandler.onEvent.mockResolvedValueOnce(event('d'));
+    await engine.onEvent({ topic: 'test-topic', eventPayload: {} });
+
+    expect(names(manager.createMarkEntities.mock.calls[1][1])).toEqual([
+      ['d', { version: '2' }],
+    ]);
+    expect(names(connection.applyMutation.mock.calls[1][0].added)).toEqual([
+      ['d', { version: '2' }],
+    ]);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.debug).toHaveBeenCalledWith(
+      "incremental-engine: test-provider event from 'test-topic': 1 entity refs were emitted more than once in the same batch",
+    );
+
+    // Once the interval has passed, the next warning summarizes everything
+    // since the previous one
+    now += 10 * 60 * 1000;
+    provider.eventHandler.onEvent.mockResolvedValueOnce(event('e'));
+    await engine.onEvent({ topic: 'test-topic', eventPayload: {} });
+
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+    expect(logger.warn.mock.calls[1][0]).toContain(
+      'test-provider emitted 2 entity refs more than once within the same batch, in 2 batches',
+    );
+    expect(logger.warn.mock.calls[1][0]).toContain(
+      'Examples: component:default/d, component:default/e',
+    );
   });
 });

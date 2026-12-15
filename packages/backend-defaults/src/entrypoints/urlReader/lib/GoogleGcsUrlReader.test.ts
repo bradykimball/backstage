@@ -23,11 +23,17 @@ import { UrlReaderPredicateTuple } from './types';
 import packageinfo from '../../../../package.json';
 import { mockServices } from '@backstage/backend-test-utils';
 import { UrlReaderServiceReadUrlResponse } from '@backstage/backend-plugin-api';
+import { Readable } from 'node:stream';
 
 const bucketGetFilesMock = jest.fn();
 class Bucket {
   getFiles(query: any) {
     return bucketGetFilesMock(query);
+  }
+  file(_name: string) {
+    return {
+      createReadStream: () => Readable.from(Buffer.from('mock content')),
+    };
   }
 }
 class Storage {
@@ -184,6 +190,107 @@ describe('GcsUrlReader', () => {
         'https://storage.cloud.google.com/bucket/path/some-prefix-1.txt',
       );
       expect((await data.files[0].content()).toString()).toEqual('content');
+    });
+  });
+
+  describe('readTree', () => {
+    const { reader } = createReader({ integrations: { googleGcs: {} } })[0];
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    it('returns files with relative paths', async () => {
+      const mockFile1 = {
+        name: 'prefix/file1.yaml',
+        metadata: { updated: '2024-01-01T00:00:00Z' },
+        createReadStream: () => Readable.from(Buffer.from('content1')),
+      };
+      const mockFile2 = {
+        name: 'prefix/subdir/file2.yaml',
+        metadata: { updated: '2024-01-02T00:00:00Z' },
+        createReadStream: () => Readable.from(Buffer.from('content2')),
+      };
+      bucketGetFilesMock.mockResolvedValue([[mockFile1, mockFile2]]);
+
+      const result = await reader.readTree(
+        'https://storage.cloud.google.com/bucket/prefix/',
+      );
+      const files = await result.files();
+
+      expect(files).toHaveLength(2);
+      expect(files[0].path).toBe('file1.yaml');
+      expect(files[1].path).toBe('subdir/file2.yaml');
+    });
+
+    it('calls getFiles with correct prefix', async () => {
+      bucketGetFilesMock.mockResolvedValue([[]]);
+
+      await reader.readTree(
+        'https://storage.cloud.google.com/bucket/some/prefix/',
+      );
+
+      expect(bucketGetFilesMock).toHaveBeenCalledWith({
+        autoPaginate: true,
+        prefix: 'some/prefix/',
+      });
+    });
+
+    it('throws if readTree url contains glob pattern', async () => {
+      await expect(
+        reader.readTree('https://storage.cloud.google.com/bucket/path/*'),
+      ).rejects.toThrow(
+        'GcsUrlReader readTree does not support glob patterns, use search instead',
+      );
+    });
+
+    it.each([
+      ['literal dot-dot', 'prefix/uploads/../file.yaml'],
+      ['deep traversal', 'prefix/uploads/../../etc/passwd'],
+      ['backslash', 'prefix/uploads\\../file.yaml'],
+      ['encoded dot-dot', 'prefix/uploads/%2e%2e/file.yaml'],
+      ['mixed encoded', 'prefix/uploads/.%2e/file.yaml'],
+      ['uppercase encoded', 'prefix/uploads/%2E%2E/file.yaml'],
+    ])(
+      'filters out files with %s path traversal segments',
+      async (_label, maliciousName) => {
+        const legitimateFile = {
+          name: 'prefix/file.yaml',
+          metadata: { updated: '2024-01-01T00:00:00Z' },
+          createReadStream: () => Readable.from(Buffer.from('legitimate')),
+        };
+        const maliciousFile = {
+          name: maliciousName,
+          metadata: { updated: '2024-01-02T00:00:00Z' },
+          createReadStream: () => Readable.from(Buffer.from('malicious')),
+        };
+        bucketGetFilesMock.mockResolvedValue([[legitimateFile, maliciousFile]]);
+
+        const result = await reader.readTree(
+          'https://storage.cloud.google.com/bucket/prefix/',
+        );
+        const files = await result.files();
+
+        expect(files).toHaveLength(1);
+        expect(files[0].path).toBe('file.yaml');
+      },
+    );
+
+    it('allows files with double dots in non-segment positions', async () => {
+      const fileWithDotsInName = {
+        name: 'prefix/file..config.yml',
+        metadata: { updated: '2024-01-01T00:00:00Z' },
+        createReadStream: () => Readable.from(Buffer.from('content')),
+      };
+      bucketGetFilesMock.mockResolvedValue([[fileWithDotsInName]]);
+
+      const result = await reader.readTree(
+        'https://storage.cloud.google.com/bucket/prefix/',
+      );
+      const files = await result.files();
+
+      expect(files).toHaveLength(1);
+      expect(files[0].path).toBe('file..config.yml');
     });
   });
 });

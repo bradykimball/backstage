@@ -14,4 +14,4 @@
  * limitations under the License.
  */
 
-export type { IconComponent } from './types';
+export type { IconElement } from './types';

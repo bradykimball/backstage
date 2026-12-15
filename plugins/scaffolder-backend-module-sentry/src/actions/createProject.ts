@@ -17,6 +17,7 @@
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
 import { InputError } from '@backstage/errors';
 import { Config } from '@backstage/config';
+import { requestSentryApi, resolveSentryApiBaseUrl } from './sentryApi';
 
 /**
  * Creates the `sentry:project:create` Scaffolder action.
@@ -67,11 +68,25 @@ export function createSentryCreateProjectAction(options: { config: Config }) {
                 'authenticate via bearer auth token. Requires scope: project:write',
             })
             .optional(),
+        apiBaseUrl: z =>
+          z
+            .string({
+              description:
+                'Optional compatibility value that must match the configured Sentry API base URL, or the default Sentry API URL if none is configured',
+            })
+            .optional(),
       },
     },
     async handler(ctx) {
-      const { organizationSlug, teamSlug, name, slug, platform, authToken } =
-        ctx.input;
+      const {
+        organizationSlug,
+        teamSlug,
+        name,
+        slug,
+        platform,
+        authToken,
+        apiBaseUrl,
+      } = ctx.input;
 
       const body: any = {
         name: name,
@@ -93,12 +108,17 @@ export function createSentryCreateProjectAction(options: { config: Config }) {
         throw new InputError(`No valid sentry token given`);
       }
 
+      const baseUrl = resolveSentryApiBaseUrl({
+        config,
+        inputApiBaseUrl: apiBaseUrl,
+      });
+
       const { result } = await ctx.checkpoint({
         key: `create.project.${organizationSlug}.${teamSlug}`,
         fn: async () => {
-          const response = await fetch(
-            `https://sentry.io/api/0/teams/${organizationSlug}/${teamSlug}/projects/`,
-            {
+          const { body: res, status } = await requestSentryApi<{ id: string }>({
+            url: `${baseUrl}/teams/${organizationSlug}/${teamSlug}/projects/`,
+            init: {
               method: 'POST',
               headers: {
                 Authorization: `Bearer ${token}`,
@@ -106,25 +126,12 @@ export function createSentryCreateProjectAction(options: { config: Config }) {
               },
               body: JSON.stringify(body),
             },
-          );
-
-          const contentType = response.headers.get('content-type');
-
-          if (contentType !== 'application/json') {
-            throw new InputError(
-              `Unexpected Sentry Response Type: ${await response.text()}`,
-            );
-          }
-
-          const res = await response.json();
-
-          if (response.status !== 201) {
-            throw new InputError(`Sentry Response was: ${await res.detail}`);
-          }
+            expectedStatus: 201,
+          });
 
           return {
-            code: response.status,
-            result: res as { id: string },
+            code: status,
+            result: res,
           };
         },
       });

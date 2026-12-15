@@ -14,8 +14,12 @@
  * limitations under the License.
  */
 
-import { createApiRef } from '@backstage/core-plugin-api';
-import { IconComponent } from '../../icons';
+import type { CoreApis } from './coreApis';
+import { createApiRef } from '../system';
+import { IconElement } from '../../icons';
+
+// Retain documentation link targets in declarations.
+export type { CoreApis };
 
 /**
  * API for accessing app icons.
@@ -23,7 +27,10 @@ import { IconComponent } from '../../icons';
  * @public
  */
 export interface IconsApi {
-  getIcon(key: string): IconComponent | undefined;
+  /**
+   * Look up an icon element by key.
+   */
+  icon(key: string): IconElement | undefined;
 
   listIconKeys(): string[];
 }
@@ -32,7 +39,9 @@ export interface IconsApi {
  * The `ApiRef` of {@link IconsApi}.
  *
  * @public
+ * @deprecated Use {@link CoreApis.icons | coreApis.icons} instead.
  */
-export const iconsApiRef = createApiRef<IconsApi>({
-  id: 'core.icons',
+export const iconsApiRef = createApiRef<IconsApi>().with({
+  id: 'core.icons.v2',
+  pluginId: 'app',
 });

@@ -5,6 +5,13 @@ sidebar_label: How-To guides
 description: TechDocs How-To guides related to TechDocs
 ---
 
+::::info
+This documentation is written for the new frontend system, which is the default
+in new Backstage apps. If your Backstage app still uses the old frontend system,
+read the [old frontend system version of this guide](./how-to-guides--old.md)
+instead.
+::::
+
 ## How to migrate from TechDocs Basic to Recommended deployment approach?
 
 The main difference between TechDocs Basic and Recommended deployment approach
@@ -60,7 +67,7 @@ When you see `dir:.`, you can translate it to mean:
 
 The directory tree of the entity would look something like this:
 
-```
+```text
 ├── catalog-info.yaml
 ├── mkdocs.yml
 └── docs
@@ -71,7 +78,7 @@ If, for example, you wanted to keep a lean root directory, you could place your
 `mkdocs.yml` file in a subdirectory and update the `backstage.io/techdocs-ref`
 annotation value accordingly, e.g. to `dir:./sub-folder`:
 
-```
+```text
 ├── catalog-info.yaml
 └── sub-folder
     ├── mkdocs.yml
@@ -86,7 +93,7 @@ the source code hosting provider. Notice that instead of the `dir:` prefix, the
 `url:` prefix is used instead. For example:
 
 - **GitHub**: `url:https://githubhost.com/org/repo/tree/<branch_name>`
-- **GitLab**: `url:https://gitlabhost.com/org/repo/tree/<branch_name>`
+- **GitLab**: `url:https://gitlabhost.com/org/repo`
 - **Bitbucket**: `url:https://bitbuckethost.com/project/repo/src/<branch_name>`
 - **Azure**: `url:https://azurehost.com/organization/project/_git/repository`
 
@@ -108,317 +115,99 @@ much data git clone has to transfer.
 ## How to customize the TechDocs home page?
 
 TechDocs uses a composability pattern similar to the Search and Catalog plugins
-in Backstage. While a default table experience, similar to the one provided by
-the Catalog plugin, is made available for ease-of-use, it's possible for you to
-provide a completely custom experience, tailored to the needs of your
-organization. For example, TechDocs comes with an alternative grid based layout
-(`<EntityListDocsGrid>`) and panel layout (`TechDocsCustomHome`).
+in Backstage. The default TechDocs home page provides a table experience
+similar to the one provided by the Catalog plugin. TechDocs also comes with
+an alternative grid based layout and panel layout.
 
-This is done in your `app` package. By default, you might see something like
-this in your `App.tsx`:
+Customization of the TechDocs home page in the new frontend system is done by
+overriding the `page:techdocs` extension. The TechDocs home page is a standard
+page extension created using `PageBlueprint`, which means you can override it
+just like any other page extension.
 
-```tsx
-const AppRoutes = () => {
-  <FlatRoutes>
-    <Route path="/docs" element={<TechDocsIndexPage />}>
-      <DefaultTechDocsHome />
-    </Route>
-  </FlatRoutes>;
-};
-```
+The simplest approach is to use the `plugin.withOverrides` method to provide a
+replacement page extension. Since the TechDocs page extension has the ID
+`page:techdocs`, you can override it by creating a new page extension under the
+`techdocs` plugin namespace:
 
-### Using TechDocsCustomHome
+```tsx title="packages/app/src/techdocs/TechDocsHomePage.tsx"
+import { PageBlueprint } from '@backstage/frontend-plugin-api';
+import techdocsPlugin from '@backstage/plugin-techdocs/alpha';
 
-You can easily customize the TechDocs home page using TechDocs panel layout
-(`<TechDocsCustomHome />`).
-
-Modify your `App.tsx` as follows:
-
-```tsx
-import { Fragment, PropsWithChildren } from 'react';
-import { TechDocsCustomHome } from '@backstage/plugin-techdocs';
-//...
-
-const options = { emptyRowsWhenPaging: false };
-const linkDestination = (entity: Entity): string | undefined => {
-  return entity.metadata.annotations?.['external-docs'];
-};
-const techDocsTabsConfig = [
-  {
-    label: 'Recommended Documentation',
-    panels: [
-      {
-        title: 'Golden Path',
-        description: 'Documentation about standards to follow',
-        panelType: 'DocsCardGrid',
-        panelProps: { CustomHeader: () => <ContentHeader title='Golden Path'/> },
-        filterPredicate: entity =>
-          entity?.metadata?.tags?.includes('golden-path') ?? false,
-      },
-      {
-        title: 'Recommended',
-        description: 'Useful documentation',
-        panelType: 'InfoCardGrid',
-        panelProps: {
-          CustomHeader: () => <ContentHeader title='Recommended' />
-          linkDestination: linkDestination,
+export default techdocsPlugin.withOverrides({
+  extensions: [
+    PageBlueprint.make({
+      params: {
+        path: '/docs',
+        routeRef: techdocsPlugin.routes.root,
+        loader: async () => {
+          const { CustomTechDocsHome } = await import('./CustomTechDocsHome');
+          return <CustomTechDocsHome />;
         },
-        filterPredicate: entity =>
-          entity?.metadata?.tags?.includes('recommended') ?? false,
       },
-    ],
-  },
-  {
-    label: 'Browse All',
-    panels: [
-      {
-        description: 'Browse all docs',
-        filterPredicate: filterEntity,
-        panelType: 'TechDocsIndexPage',
-        title: 'All',
-        panelProps: { PageWrapper: Fragment, CustomHeader: Fragment, options: options },
-      },
-    ],
-  },
-];
-const docsFilter = {
-  kind: ['Location', 'Resource', 'Component'],
-  'metadata.annotations.featured-docs': CATALOG_FILTER_EXISTS,
-}
-const customPageWrapper = ({ children }: PropsWithChildren<{}>) =>
-  (<PageWithHeader title="Docs" themeId="documentation">{children}</PageWithHeader>)
-const AppRoutes = () => {
-  <FlatRoutes>
-    <Route
-      path="/docs"
-      element={
-        <TechDocsCustomHome
-          tabsConfig={techDocsTabsConfig}
-          filter={docsFilter}
-          CustomPageWrapper={customPageWrapper}
-        />
-      }
-    />
-  </FlatRoutes>;
-};
+    }),
+  ],
+});
 ```
 
-### Building a Custom home page
+Then install the overridden plugin in your app:
 
-But you can replace `<DefaultTechDocsHome />` with any React component, which
-will be rendered in its place. Most likely, you would want to create and
-maintain such a component in a new directory at
-`packages/app/src/components/techdocs`, and import and use it in `App.tsx`:
+```tsx title="packages/app/src/App.tsx"
+import { createApp } from '@backstage/frontend-defaults';
+import techdocsPlugin from './techdocs/TechDocsHomePage';
 
-For example, you can define the following Custom home page component:
+const app = createApp({
+  features: [techdocsPlugin],
+});
 
-```tsx
-import { ReactNode } from 'react';
-
-import { Content } from '@backstage/core-components';
-import {
-  CatalogFilterLayout,
-  EntityOwnerPicker,
-  EntityTagPicker,
-  UserListPicker,
-  EntityListProvider,
-} from '@backstage/plugin-catalog-react';
-import {
-  TechDocsPageWrapper,
-  TechDocsPicker,
-} from '@backstage/plugin-techdocs';
-import { Entity } from '@backstage/catalog-model';
-
-import { EntityListDocsGrid } from '@backstage/plugin-techdocs';
-
-export type CustomTechDocsHomeProps = {
-  groups?: Array<{
-    title: ReactNode;
-    filterPredicate: ((entity: Entity) => boolean) | string;
-  }>;
-};
-
-export const CustomTechDocsHome = ({ groups }: CustomTechDocsHomeProps) => {
-  return (
-    <TechDocsPageWrapper>
-      <Content>
-        <EntityListProvider>
-          <CatalogFilterLayout>
-            <CatalogFilterLayout.Filters>
-              <TechDocsPicker />
-              <UserListPicker initialFilter="all" />
-              <EntityOwnerPicker />
-              <EntityTagPicker />
-            </CatalogFilterLayout.Filters>
-            <CatalogFilterLayout.Content>
-              <EntityListDocsGrid groups={groups} />
-            </CatalogFilterLayout.Content>
-          </CatalogFilterLayout>
-        </EntityListProvider>
-      </Content>
-    </TechDocsPageWrapper>
-  );
-};
+export default app.createRoot();
 ```
 
-Then you can add the following to your `App.tsx`:
-
-```tsx
-import { CustomTechDocsHome } from './components/techdocs/CustomTechDocsHome';
-// ...
-const AppRoutes = () => {
-  <FlatRoutes>
-    <Route path="/docs" element={<TechDocsIndexPage />}>
-      <CustomTechDocsHome
-        groups={[
-          {
-            title: 'Recommended Documentation',
-            filterPredicate: entity =>
-              entity?.metadata?.tags?.includes('recommended') ?? false,
-          },
-          {
-            title: 'My Docs',
-            filterPredicate: 'ownedByUser',
-          },
-        ]}
-      />
-    </Route>
-  </FlatRoutes>;
-};
-```
+You can also use the `.override(...)` method on the original extension if you
+want to customize the existing page without fully replacing it. For more details
+on extension overrides and the different override patterns available, see the
+[extension overrides](../../frontend-system/architecture/25-extension-overrides.md) documentation.
 
 ## How to customize the TechDocs reader page?
 
-Similar to how it is possible to customize the TechDocs Home, it is also
-possible to customize the TechDocs Reader Page. It is done in your `app`
-package. By default, you might see something like this in your `App.tsx`:
+The TechDocs reader page can be configured through `app-config.yaml`. For
+example, you can disable the in-context search, the header, or the feedback link:
 
-```tsx
-const AppRoutes = () => {
-  <Route path="/docs/:namespace/:kind/:name/*" element={<TechDocsReaderPage />}>
-    {techDocsPage}
-  </Route>;
-};
+```yaml title="app-config.yaml"
+app:
+  extensions:
+    - page:techdocs/reader:
+        config:
+          withoutSearch: true
 ```
 
-The `techDocsPage` is a default techdocs reader page which lives in
-`packages/app/src/components/techdocs`. It includes the following without you
-having to set anything up.
-
-```tsx
-<Page themeId="documentation">
-  <TechDocsReaderPageHeader />
-  <TechDocsReaderPageSubheader />
-  <TechDocsReaderPageContent />
-</Page>
+```yaml title="app-config.yaml"
+app:
+  extensions:
+    - page:techdocs/reader:
+        config:
+          withoutHeader: true
 ```
 
-If you would like to compose your own `techDocsPage`, you can do so by replacing
-the children of TechDocsPage with something else. Maybe you are _just_
-interested in replacing the Header:
-
-```tsx
-<Page themeId="documentation">
-  <Header type="documentation" title="Custom Header" />
-  <TechDocsReaderPageContent />
-</Page>
+```yaml title="app-config.yaml"
+app:
+  extensions:
+    - page:techdocs/reader:
+        config:
+          withoutFeedbackLink: true
 ```
 
-Or maybe you want to disable the in-context search
+The `withoutFeedbackLink` option is also available on the entity content page:
 
-```tsx
-<Page themeId="documentation">
-  <Header type="documentation" title="Custom Header" />
-  <TechDocsReaderPageContent withSearch={false} />
-</Page>
+```yaml title="app-config.yaml"
+app:
+  extensions:
+    - entity-content:techdocs:
+        config:
+          withoutFeedbackLink: true
 ```
 
-Or maybe you want to replace the entire TechDocs Page.
-
-```tsx
-<Page themeId="documentation">
-  <Header type="documentation" title="Custom Header" />
-  <Content data-testid="techdocs-content">
-    <p>my own content</p>
-  </Content>
-</Page>
-```
-
-## How to migrate from TechDocs Alpha to Beta
-
-> This guide only applies to the "recommended" TechDocs deployment method (where
-> an external storage provider and external CI/CD is used). If you use the
-> "basic" or "out-of-the-box" setup, you can stop here! No action needed.
-
-For the purposes of this guide, TechDocs Beta version is defined as:
-
-- **TechDocs Plugin**: At least `v0.11.0`
-- **TechDocs Backend Plugin**: At least `v0.10.0`
-- **TechDocs CLI**: At least `v0.7.0`
-
-The beta version of TechDocs made a breaking change to the way TechDocs content
-was accessed and stored, allowing pages to be accessed with case-insensitive
-entity triplet paths (e.g. `/docs/namespace/kind/name` whereas in prior
-versions, they could only be accessed at `/docs/namespace/Kind/name`). In order
-to enable this change, documentation has to be stored in an external storage
-provider using an object key whose entity triplet is lower-cased.
-
-New installations of TechDocs since the beta version will work fine with no
-action, but for those who were running TechDocs prior to this version, a
-migration will need to be performed so that all existing content in your storage
-bucket matches this lower-case entity triplet expectation.
-
-1. **Ensure you have the right permissions on your storage provider**: In order
-   to migrate files in your storage provider, the `techdocs-cli` needs to be
-   able to read/copy/rename/move/delete files. The exact instructions vary by
-   storage provider, but check the [using cloud storage][using-cloud-storage]
-   page for details.
-
-2. **Run a non-destructive migration of files**: Ensure you have the latest
-   version of `techdocs-cli` installed. Then run the following command, using
-   the details relevant for your provider / configuration. This will copy all
-   files from, e.g. `namespace/Kind/name/index.html` to
-   `namespace/kind/name/index.html`, without removing the original files.
-
-```sh
-techdocs-cli migrate --publisher-type <awsS3|googleGcs|azureBlobStorage> --storage-name <bucket/container name> --verbose
-```
-
-3. **Deploy the updated versions of the TechDocs plugins**: Once the migration
-   above has been run, you can deploy the beta versions of the TechDocs backend
-   and frontend plugins to your Backstage instance.
-
-4. **Verify that your TechDocs sites are still loading/accessible**: Try
-   accessing a TechDocs site using different entity-triplet case variants, e.g.
-   `/docs/namespace/KIND/name` or `/docs/namespace/kind/name`. Your TechDocs
-   site should load regardless of the URL path casing you use.
-
-5. **Clean up the old objects from storage**: Once you've verified that your
-   TechDocs site is accessible, you can clean up your storage bucket by
-   re-running the `migrate` command on the TechDocs CLI, but with an additional
-   `removeOriginal` flag passed:
-
-```sh
-techdocs-cli migrate --publisher-type <awsS3|googleGcs|azureBlobStorage> --storage-name <bucket/container name> --removeOriginal --verbose
-```
-
-6. **Update your CI/CD pipelines to use the beta version of the TechDocs CLI**:
-   Finally, you can update all of your CI/CD pipelines to use at least v0.x.y of
-   the TechDocs CLI, ensuring that all sites are published to the new,
-   lower-cased entity triplet paths going forward.
-
-If you encounter problems running this migration, please [report the
-issue][beta-migrate-bug]. You can temporarily revert to pre-beta storage
-expectations with a configuration change:
-
-```yaml
-techdocs:
-  legacyUseCaseSensitiveTripletPaths: true
-```
-
-[beta-migrate-bug]:
-https://github.com/backstage/backstage/issues/new?assignees=&labels=bug&template=bug_template.md&title=[TechDocs]%20Unable%20to%20run%20beta%20migration
-[using-cloud-storage]: ./using-cloud-storage.md
+For more advanced customization of the reader page, you can override the page
+extension. See the [extension overrides](../../frontend-system/architecture/25-extension-overrides.md) documentation for details.
 
 ## How to implement your own TechDocs APIs
 
@@ -446,32 +235,9 @@ export class TechDocsCustomApiClient implements TechDocsApi {
 }
 ```
 
-2. Override the API refs `techdocsStorageApiRef` and `techdocsApiRef` with your
-   new implemented APIs in the `App.tsx` using `ApiFactories`.
-   [Read more about App APIs](https://backstage.io/docs/api/utility-apis#app-apis).
-
-```typescript
-const app = createApp({
-  apis: [
-    // TechDocsStorageApi
-    createApiFactory({
-      api: techdocsStorageApiRef,
-      deps: { discoveryApi: discoveryApiRef, configApi: configApiRef },
-      factory({ discoveryApi, configApi }) {
-        return new TechDocsCustomStorageApi({ discoveryApi, configApi });
-      },
-    }),
-    // TechDocsApi
-    createApiFactory({
-      api: techdocsApiRef,
-      deps: { discoveryApi: discoveryApiRef },
-      factory({ discoveryApi }) {
-        return new TechDocsCustomApiClient({ discoveryApi });
-      },
-    }),
-  ],
-});
-```
+2. Override the default API extensions by creating custom API extensions using
+   `createApiExtension` from `@backstage/frontend-plugin-api`, and install them
+   in your app. See the [Utility APIs](../../frontend-system/utility-apis/01-index.md) documentation for details on how to create and install custom API extensions.
 
 ## How to add the documentation setup to your software templates
 
@@ -540,7 +306,7 @@ Start writing your documentation by adding more markdown (.md) files to this
 folder (/docs) or replace the content in this file.
 ```
 
-:::note Note
+:::note
 
 The values of `site_name`, `component_id` and `site_description` depends
 on how you have configured your `template.yaml`.
@@ -549,9 +315,24 @@ on how you have configured your `template.yaml`.
 
 Done! You now have support for TechDocs in your own software template!
 
-### Prevent download of Google fonts
+### Disable external fonts
 
-If your Backstage instance does not have internet access, the generation will fail. TechDocs tries to download the Roboto font from Google. You can disable it by adding the following lines to mkdocs.yaml:
+`techdocs.generator.mkdocs.disableExternalFonts`
+
+(Optional) Use this when the generator cannot reach the internet (for example air-gapped or restricted networks). MkDocs Material otherwise tries to download the Roboto font from Google during generation.
+
+When `true`, TechDocs patches each `mkdocs.yml` during generation: if no `theme` section exists it adds `name: material` and `font: false`; if a `theme` exists but `font` is omitted, it sets `font: false`; if `font` is already set in the file, your value is left unchanged.
+
+**Example:**
+
+```yaml
+techdocs:
+  generator:
+    mkdocs:
+      disableExternalFonts: true
+```
+
+Alternatively, configure `mkdocs.yml` manually:
 
 ```yaml
 theme:
@@ -559,11 +340,19 @@ theme:
   font: false
 ```
 
-:::note Note
+**Note:** When using `theme.font` in `mkdocs.yml`, `theme.name: material` is required. If `font` is already set in the file, app-config patching does not override it; it only adds `font: false` when `font` was not configured.
 
-The addition `name: material` is necessary. Otherwise it will not work
+#### Using techdocs-cli in CI/CD
 
-:::
+When generating TechDocs sites in CI/CD workflows using `techdocs-cli`, you can
+use the `--disableExternalFonts` flag:
+
+```bash
+techdocs-cli generate --disableExternalFonts
+```
+
+This will automatically patch the `mkdocs.yml` file during the generation
+process, just like the `app-config.yaml` option does for local generation.
 
 ## How to enable iframes in TechDocs
 
@@ -715,7 +504,7 @@ plugins:
   - kroki
 ```
 
-:::note Note
+:::note
 
 You will very likely want to set a `kroki` `ServerURL` configuration in your
 `mkdocs.yml` as well. The default value is the publicly hosted `kroki.io`. If
@@ -781,6 +570,13 @@ To use `markdown-inline-mermaid` to generate your Mermaid diagrams in TechDocs y
    markdown_extensions:
      - markdown_inline_mermaid
    ```
+
+   `markdown_inline_mermaid` is not part of the default set of permitted
+   markdown extensions, so it also needs to be allowed using
+   `dangerouslyAllowAdditionalExtensions`, or
+   `--dangerouslyAllowAdditionalExtensions` when running
+   `techdocs-cli generate`. See
+   [the configuration reference](./configuration.md) for details.
 
 3. With this in place you can now add Mermaid diagrams in your Markdown files like this:
 
@@ -852,9 +648,9 @@ and publish the documentation for them. If the value of the `company.com/techdoc
 annotation is anything other than `'local'`, the user is responsible for publishing
 documentation to the appropriate location in the TechDocs external storage.
 
-### Hybrid build strategy using the New Backend System
+### Hybrid build strategy using the Backend System
 
-To setup a hybrid build strategy using the New Backend System you'll follow the same steps as above but for Step 4 you will need to do the following:
+To setup a hybrid build strategy using the Backend System you'll follow the same steps as above but for Step 4 you will need to do the following:
 
 ```ts title="packages/backend/src/index.ts"
 const backend = createBackend();
@@ -897,7 +693,7 @@ backend.add(techdocsCustomBuildStrategy);
 backend.start();
 ```
 
-:::note Note
+:::note
 
 You may need to add the `@backstage/plugin-techdocs-node` package to your backend `package.json` if it's not been imported already.
 
@@ -930,7 +726,11 @@ Then publish the image and use it in your config under the `techdocs.generator.d
 
 To use the plugin, it has to be listed in the `mkdocs.yaml` file. You can either add the plugin to your applicable files, or specify defaults.
 
-To make a mkdocs plugin available for all your TechDocs components you can either list it in the `techdocs.generator.mkdocs.defaultPlugins` [config](https://github.com/backstage/backstage/blob/master/plugins/techdocs-backend/config.d.ts#L64C14-L64C14), or use the `--defaultPlugin` [cli option](https://backstage.io/docs/features/techdocs/cli#generate-techdocs-site-from-a-documentation-project) depending on your setup.
+TechDocs validates MkDocs plugin declarations and permits a small built-in set by default. If your plugin is not in that set, explicitly allow it using `techdocs.generator.mkdocs.dangerouslyAllowAdditionalPlugins` in your app-config.
+
+To also make the plugin available by default for all your TechDocs components, add it to `techdocs.generator.mkdocs.defaultPlugins` or use the `--defaultPlugin` CLI option. Plugins listed in `defaultPlugins` are automatically permitted, so you do not need to list them in both places.
+
+See the [Permitted MkDocs Plugins](./configuration.md#permitted-mkdocs-plugins) configuration reference for more details.
 
 ## Reference another components TechDocs
 
@@ -981,7 +781,7 @@ metadata:
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
-  name: example-platfrom
+  name: example-platform
   title: Example Application Platform
   namespace: default
   description: This is the child entity
@@ -1001,7 +801,7 @@ You may want to make files available for download by your users such as PDF
 documents, images, or code templates. Download links for files included in your
 docs directory can be made by adding `{: download }` after a markdown link.
 
-```
+```markdown
 [Link text](https://example.com/foo.jpg){: download }
 ```
 
@@ -1011,6 +811,6 @@ clicked.
 Specify a file name to control the name the file will be given when it is
 downloaded:
 
-```
+```markdown
 [Link text](https://example.com/foo.jpg){: download="foo.jpg" }
 ```

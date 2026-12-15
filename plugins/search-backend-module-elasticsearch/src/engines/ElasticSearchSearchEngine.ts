@@ -35,12 +35,17 @@ import { ElasticSearchCustomIndexTemplate } from './types';
 import { ElasticSearchSearchEngineIndexer } from './ElasticSearchSearchEngineIndexer';
 import { MissingIndexError } from '@backstage/plugin-search-backend-node';
 import esb from 'elastic-builder';
-import { v4 as uuid } from 'uuid';
+import { randomUUID as uuid } from 'node:crypto';
 import {
   AwsCredentialProvider,
   DefaultAwsCredentialsManager,
 } from '@backstage/integration-aws-node';
 import { LoggerService } from '@backstage/backend-plugin-api';
+import { ElasticSearchAuthProvider } from '../auth';
+import {
+  createOpenSearchAuthTransport,
+  createElasticSearchAuthTransport,
+} from './ElasticSearchAuthTransport';
 
 export type { ElasticSearchClientOptions };
 
@@ -82,6 +87,19 @@ export type ElasticSearchOptions = {
   aliasPostfix?: string;
   indexPrefix?: string;
   translator?: ElasticSearchQueryTranslator;
+  /**
+   * An optional authentication provider for dynamic authentication.
+   *
+   * @remarks
+   *
+   * When provided, this auth provider will be used to inject authentication
+   * headers into each request to Elasticsearch/OpenSearch. This is useful
+   * for scenarios requiring dynamic tokens (e.g., bearer tokens with rotation).
+   *
+   * The auth provider takes precedence over static authentication configured
+   * in app-config.yaml.
+   */
+  authProvider?: ElasticSearchAuthProvider;
 };
 
 /**
@@ -180,11 +198,17 @@ export class ElasticSearchSearchEngine implements SearchEngine {
       aliasPostfix = `search`,
       indexPrefix = ``,
       translator,
+      authProvider,
     } = options;
     const credentialProvider = DefaultAwsCredentialsManager.fromConfig(config);
+    const esConfig = config.getConfig('search.elasticsearch');
+    const awsAccountId = esConfig.getOptionalString('accountId');
     const clientOptions = await this.createElasticSearchClientOptions(
-      await credentialProvider?.getCredentialProvider(),
-      config.getConfig('search.elasticsearch'),
+      await credentialProvider?.getCredentialProvider(
+        awsAccountId ? { accountId: awsAccountId } : undefined,
+      ),
+      esConfig,
+      authProvider,
     );
     if (clientOptions.provider === 'elastic') {
       logger.info('Initializing Elastic.co ElasticSearch search engine.');
@@ -426,6 +450,14 @@ export class ElasticSearchSearchEngine implements SearchEngine {
         queryOptions: this.queryOptions,
       },
     );
+    if (documentTypes && documentTypes.length === 0) {
+      return {
+        results: [],
+        nextPageCursor: undefined,
+        previousPageCursor: undefined,
+        numberOfResults: undefined,
+      };
+    }
     const queryIndices = documentTypes
       ? documentTypes.map(it => this.constructSearchAlias(it))
       : this.constructSearchAlias('*');
@@ -474,7 +506,12 @@ export class ElasticSearchSearchEngine implements SearchEngine {
         numberOfResults: result.body.hits.total.value,
       };
     } catch (error) {
-      if (error.meta?.body?.error?.type === 'index_not_found_exception') {
+      const errorBody = error.meta?.body?.error;
+      // The index can also go missing mid-query, nested under a search_phase_execution_exception
+      if (
+        errorBody?.type === 'index_not_found_exception' ||
+        errorBody?.caused_by?.type === 'index_not_found_exception'
+      ) {
         throw new MissingIndexError(
           `Missing index for ${queryIndices}. This means there are no documents to search through.`,
           error,
@@ -484,7 +521,10 @@ export class ElasticSearchSearchEngine implements SearchEngine {
         `Failed to query documents for indices ${queryIndices}`,
         error,
       );
-      return Promise.reject({ results: [] });
+      throw new Error(
+        `Failed to query documents for indices ${queryIndices}: ${error?.message}`,
+        { cause: error },
+      );
     }
   }
 
@@ -504,6 +544,7 @@ export class ElasticSearchSearchEngine implements SearchEngine {
   private static async createElasticSearchClientOptions(
     credentialProvider: AwsCredentialProvider,
     config?: Config,
+    authProvider?: ElasticSearchAuthProvider,
   ): Promise<ElasticSearchClientOptions> {
     if (!config) {
       throw new Error('No elastic search config found');
@@ -512,16 +553,26 @@ export class ElasticSearchSearchEngine implements SearchEngine {
     const sslConfig = clientOptionsConfig?.getOptionalConfig('ssl');
 
     if (config.getOptionalString('provider') === 'elastic') {
-      const authConfig = config.getConfig('auth');
+      const authConfig = authProvider ? undefined : config.getConfig('auth');
       return {
         provider: 'elastic',
         cloud: {
           id: config.getString('cloudId'),
         },
-        auth: {
-          username: authConfig.getString('username'),
-          password: authConfig.getString('password'),
-        },
+        // When using authProvider, we inject auth via custom Transport, not static auth
+        ...(authConfig
+          ? {
+              auth: {
+                username: authConfig.getString('username'),
+                password: authConfig.getString('password'),
+              },
+            }
+          : {}),
+        ...(authProvider
+          ? {
+              Transport: createElasticSearchAuthTransport(authProvider),
+            }
+          : {}),
         ...(sslConfig
           ? {
               ssl: {
@@ -533,6 +584,12 @@ export class ElasticSearchSearchEngine implements SearchEngine {
       };
     }
     if (config.getOptionalString('provider') === 'aws') {
+      // AWS provider uses SigV4 signing; authProvider is not applicable here
+      if (authProvider) {
+        throw new Error(
+          'Custom auth provider is not supported with AWS provider. AWS uses SigV4 signing.',
+        );
+      }
       const requestSigner = new RequestSigner(config.getString('node'));
       const service =
         config.getOptionalString('service') ?? requestSigner.service;
@@ -560,14 +617,26 @@ export class ElasticSearchSearchEngine implements SearchEngine {
       };
     }
     if (config.getOptionalString('provider') === 'opensearch') {
-      const authConfig = config.getConfig('auth');
+      const authConfig = authProvider
+        ? undefined
+        : config.getOptionalConfig('auth');
       return {
         provider: 'opensearch',
         node: config.getString('node'),
-        auth: {
-          username: authConfig.getString('username'),
-          password: authConfig.getString('password'),
-        },
+        // When using authProvider, we inject auth via custom Transport, not static auth
+        ...(authConfig
+          ? {
+              auth: {
+                username: authConfig.getString('username'),
+                password: authConfig.getString('password'),
+              },
+            }
+          : {}),
+        ...(authProvider
+          ? {
+              Transport: createOpenSearchAuthTransport(authProvider),
+            }
+          : {}),
         ...(sslConfig
           ? {
               ssl: {
@@ -578,7 +647,10 @@ export class ElasticSearchSearchEngine implements SearchEngine {
           : {}),
       };
     }
-    const authConfig = config.getOptionalConfig('auth');
+    // Default provider (standard Elasticsearch)
+    const authConfig = authProvider
+      ? undefined
+      : config.getOptionalConfig('auth');
     const auth =
       authConfig &&
       (authConfig.has('apiKey')
@@ -591,7 +663,12 @@ export class ElasticSearchSearchEngine implements SearchEngine {
           });
     return {
       node: config.getString('node'),
-      auth,
+      ...(auth ? { auth } : {}),
+      ...(authProvider
+        ? {
+            Transport: createElasticSearchAuthTransport(authProvider),
+          }
+        : {}),
       ...(sslConfig
         ? {
             ssl: {

@@ -19,20 +19,42 @@ import { createApiRef } from './ApiRef';
 describe('ApiRef', () => {
   it('should be created', () => {
     const ref = createApiRef({ id: 'abc' });
+    expect(ref.$$type).toBe('@backstage/ApiRef');
     expect(ref.id).toBe('abc');
     expect(String(ref)).toBe('apiRef{abc}');
-    expect(() => ref.T).toThrow('tried to read ApiRef.T of apiRef{abc}');
+    expect(ref.T).toBeNull();
   });
 
-  it('should reject invalid ids', () => {
-    for (const id of ['a', 'abc', 'ab-c', 'a.b.c', 'a-b.c', 'abc.a-b-c.abc3']) {
+  it('should not accept pluginId in the core createApiRef config', () => {
+    // @ts-expect-error pluginId is not supported in core-plugin-api
+    createApiRef<string>({ id: 'abc', pluginId: 'test' });
+  });
+
+  it('should validate each API ID component using the plugin ID format', () => {
+    for (const id of [
+      'a',
+      'abc',
+      'ab-c',
+      'a.b.c',
+      'a-b.c',
+      'abc.a-b-c.abc3',
+      'ab-3',
+      'plugin.example-2.todos',
+      'plugin.example-2-beta-3.todos',
+      'plugin.Example-2.todos',
+    ]) {
       expect(createApiRef({ id }).id).toBe(id);
     }
 
     for (const id of [
       '123',
-      'ab-3',
       'ab_c',
+      'a--b',
+      '-a',
+      'a-',
+      'a.-b',
+      'a.2-b',
+      'a b',
       '.',
       '2ac',
       'ab.3a',
@@ -43,7 +65,7 @@ describe('ApiRef', () => {
       '_',
     ]) {
       expect(() => createApiRef({ id }).id).toThrow(
-        `API id must only contain period separated lowercase alphanum tokens with dashes, got '${id}'`,
+        `API id must contain period-separated components that each match the plugin ID format (letters, digits, and dashes, starting with a letter), got '${id}'`,
       );
     }
   });

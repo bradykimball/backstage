@@ -23,7 +23,7 @@ import {
 } from '@backstage/plugin-scaffolder-node';
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
 import fs from 'fs-extra';
-import { join as joinPath, sep as pathSep } from 'path';
+import { join as joinPath, sep as pathSep } from 'node:path';
 import { createWorkspaceTemplateAction } from './workspaceTemplate';
 import { TemplateActionInput } from './templateActionHandler';
 
@@ -33,7 +33,7 @@ type WorkspaceTemplateInput = TemplateActionInput & {
 
 const aBinaryFile = fs.readFileSync(
   resolvePackagePath(
-    '@backstage/plugin-scaffolder-backend',
+    import.meta.url,
     'fixtures/test-nested-template/public/react-logo192.png',
   ),
 );

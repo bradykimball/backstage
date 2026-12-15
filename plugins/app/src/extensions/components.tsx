@@ -17,15 +17,24 @@ import {
   NotFoundErrorPage as SwappableNotFoundErrorPage,
   Progress as SwappableProgress,
   ErrorDisplay as SwappableErrorDisplay,
-  SwappableComponentBlueprint,
+  PageLayout as SwappablePageLayout,
+  type PageLayoutProps,
 } from '@backstage/frontend-plugin-api';
-
+import { useRouteMatches, normalizeBasePath } from '@internal/frontend';
+import { SwappableComponentBlueprint } from '@backstage/plugin-app-react';
 import {
   ErrorPage,
   ErrorPanel,
   Progress as ProgressComponent,
 } from '@backstage/core-components';
+import {
+  BreadcrumbEntry,
+  useBreadcrumbEntries,
+} from '@backstage/frontend-plugin-api';
+
+import { PluginHeader } from '@backstage/ui';
 import Button from '@material-ui/core/Button';
+import { useMemo } from 'react';
 
 export const Progress = SwappableComponentBlueprint.make({
   name: 'core-progress',
@@ -53,13 +62,71 @@ export const ErrorDisplay = SwappableComponentBlueprint.make({
       component: SwappableErrorDisplay,
       loader: () => props => {
         const { plugin, error, resetError } = props;
-        const title = `Error in ${plugin?.id}`;
+        const title = `Error in ${plugin?.pluginId}`;
         return (
           <ErrorPanel title={title} error={error} defaultExpanded>
             <Button variant="outlined" onClick={resetError}>
               Retry
             </Button>
           </ErrorPanel>
+        );
+      },
+    }),
+});
+
+export const PageLayout = SwappableComponentBlueprint.make({
+  name: 'core-page-layout',
+  params: define =>
+    define({
+      component: SwappablePageLayout,
+      loader: () => (props: PageLayoutProps) => {
+        const {
+          title,
+          icon,
+          noHeader,
+          titleLink,
+          headerActions,
+          tabs,
+          children,
+        } = props;
+        // Breadcrumbs fall back to the framework-owned page mount.
+        const pageMount = useRouteMatches().at(-1);
+        const parentPath = normalizeBasePath(pageMount?.basePath ?? '');
+        // Empty string titleLink is treated as unset (same as undefined) so the
+        // breadcrumb still points at the page mount path rather than "".
+        const breadcrumbHref =
+          titleLink !== undefined && titleLink !== ''
+            ? titleLink
+            : parentPath || '/';
+        const headerTabs = useMemo(
+          () =>
+            tabs?.map(tab => ({
+              ...tab,
+              matchStrategy: 'prefix' as const,
+            })),
+          [tabs],
+        );
+
+        const { items: breadcrumbs } = useBreadcrumbEntries();
+
+        if (noHeader) {
+          return <>{children}</>;
+        }
+
+        return (
+          <BreadcrumbEntry
+            entry={title ? { label: title, href: breadcrumbHref } : undefined}
+          >
+            <PluginHeader
+              title={title}
+              icon={icon}
+              titleLink={titleLink}
+              breadcrumbs={breadcrumbs}
+              tabs={headerTabs}
+              customActions={headerActions}
+            />
+            {children}
+          </BreadcrumbEntry>
         );
       },
     }),

@@ -23,86 +23,104 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
-      - name: find latest release
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
+      - name: find latest release ref
+        uses: actions/github-script@v9
         id: find-release
         with:
           script: |
-            const { data } = await github.rest.repos.listTags({
+            const versionValue = version =>
+              version
+                .split('.')
+                .reduce((val, part) => val * 1000 + Number(part), 0)
+
+            const tags = await octokit.paginate(github.rest.repos.listTags, {
               owner: context.repo.owner,
               repo: context.repo.repo,
               per_page: 100,
             })
 
-            const [{tag}] = data
-              .map(i => i.name)
+            const [latest] = tags
+              .map(tag => tag.name)
               .filter(tag => tag.match(/^v\d+\.\d+\.\d+$/))
-              .map(tag => ({
-                tag,
-                val: tag
-                  .slice(1)
-                  .split('.')
-                  .reduce((val, part) => Number(val) * 1000 + Number(part))
-              }))
+              .map(tag => ({ tag, val: versionValue(tag.slice(1)) }))
               .sort((a, b) => b.val - a.val)
 
-            return tag
+            if (!latest) {
+              throw new Error('Unable to find a main line release to build stable docs from')
+            }
+
+            // Each release line has a single patch branch, named after its first
+            // release, that collects any patch releases made from it. We prefer
+            // that branch over the release tag, as it allows the stable docs to be
+            // edited after the release.
+            const [major, minor] = latest.tag.slice(1).split('.')
+            const branch = `patch/v${major}.${minor}.0`
+
+            try {
+              await github.rest.repos.getBranch({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                branch,
+              })
+
+              core.info(`Building stable docs from branch ${branch}`)
+              return `refs/heads/${branch}`
+            } catch (error) {
+              if (error.status !== 404) {
+                throw error
+              }
+            }
+
+            // The patch branch has not been created yet, which is the case in the
+            // window right after a main line release. Use the release tag until it
+            // shows up, rather than the previous release line.
+            core.info(`Found no ${branch} branch, building stable docs from tag ${latest.tag}`)
+            return `refs/tags/${latest.tag}`
           result-encoding: string
 
       - name: checkout latest release
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ steps.find-release.outputs.result }}
+          ref: ${{ steps.find-release.outputs.result }}
 
-      - name: Use Node.js 20.x
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v7
         with:
-          node-version: 20.x
+          node-version: 24.22.1
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       - name: yarn install
-        uses: backstage/actions/yarn-install@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+        uses: backstage/actions/yarn-install@v0.7.13
         with:
-          cache-prefix: ${{ runner.os }}-v20.x
-
-      - name: build API reference
-        run: yarn build:api-docs
-
-      - name: upload API reference
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: stable-reference
-          path: docs/reference/
-          if-no-files-found: error
-          retention-days: 1
+          cache-prefix: ${{ runner.os }}-v24.x
 
       # Use the lower-level cache actions for the success cache, so that we can store the cache even on failed builds
       - name: restore package-docs cache
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        uses: actions/cache/restore@v6
         with:
           path: .cache/package-docs
           key: ${{ runner.os }}-v${{ matrix.node-version }}-package-docs-stable-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-v${{ matrix.node-version }}-package-docs-stable-
 
-      - name: build API reference (beta)
+      - name: build API reference
         run: yarn backstage-repo-tools package-docs
 
-      - name: upload API reference (beta)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: upload API reference
+        uses: actions/upload-artifact@v7
         with:
-          name: stable-reference-beta
+          name: stable-reference
           path: type-docs/
           if-no-files-found: error
           retention-days: 1
 
       # Always save success cache even if there were failures, that way it can be used in re-triggered builds
       - name: save package-docs cache
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        uses: actions/cache/save@v6
         if: always()
         with:
           path: .cache/package-docs
@@ -117,7 +135,7 @@ jobs:
         run: yarn docusaurus gen-api-docs all
 
       - name: upload OpenAPI API docs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: stable-openapi-docs
           path: docs/**/api/**/*
@@ -135,58 +153,47 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
       - name: checkout master
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
 
-      - name: Use Node.js 20.x
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v7
         with:
-          node-version: 20.x
+          node-version: 24.22.1
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       - name: yarn install
-        uses: backstage/actions/yarn-install@b3c1841fd69e1658ac631afafd0fb140a2309024 # v0.6.17
+        uses: backstage/actions/yarn-install@v0.7.13
         with:
-          cache-prefix: ${{ runner.os }}-v20.x
-
-      - name: build API reference
-        run: yarn build:api-docs
-
-      - name: upload API reference
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: next-reference
-          path: docs/reference/
-          if-no-files-found: error
-          retention-days: 1
+          cache-prefix: ${{ runner.os }}-v24.x
 
       # Use the lower-level cache actions for the success cache, so that we can store the cache even on failed builds
       - name: restore package-docs cache
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        uses: actions/cache/restore@v6
         with:
           path: .cache/package-docs
           key: ${{ runner.os }}-v${{ matrix.node-version }}-package-docs-${{ github.run_id }}
           restore-keys: |
             ${{ runner.os }}-v${{ matrix.node-version }}-package-docs-
 
-      - name: build API reference (beta)
+      - name: build API reference
         run: yarn backstage-repo-tools package-docs
 
-      - name: upload API reference (beta)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: upload API reference
+        uses: actions/upload-artifact@v7
         with:
-          name: next-reference-beta
+          name: next-reference
           path: type-docs/
           if-no-files-found: error
           retention-days: 1
 
       # Always save success cache even if there were failures, that way it can be used in re-triggered builds
       - name: save package-docs cache
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4
+        uses: actions/cache/save@v6
         if: always()
         with:
           path: .cache/package-docs
@@ -196,7 +203,7 @@ jobs:
         run: yarn build-storybook
 
       - name: Upload Storybook
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: storybook
           path: dist-storybook
@@ -212,7 +219,7 @@ jobs:
         run: yarn docusaurus gen-api-docs all
 
       - name: upload OpenAPI API docs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@v7
         with:
           name: next-openapi-docs
           path: docs/**/api/**/*
@@ -240,42 +247,50 @@ jobs:
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        uses: step-security/harden-runner@v2
         with:
           egress-policy: audit
 
-      - name: Use Node.js 20.x
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@v7
         with:
-          node-version: 20.x
+          node-version: 24.22.1
           registry-url: https://registry.npmjs.org/ # Needed for auth
 
       # Stable docs
       - name: checkout latest release
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ needs.stable.outputs.release }}
+          ref: ${{ needs.stable.outputs.release }}
 
       - name: microsite yarn install
         run: yarn install --immutable
         working-directory: microsite
 
-      - name: download stable reference
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: stable-reference
-          path: docs/reference
-
       - name: download stable OpenAPI API docs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v8
         with:
           name: stable-openapi-docs
           path: docs
 
-      - name: grab lastest releases docs
+      - name: grab latest releases docs
         run: |
           git fetch origin master --depth 1
           git checkout FETCH_HEAD -- docs/releases
+
+      - name: create missing generated file
+        run: |
+          mkdir -p docs/reference
+          cat > docs/reference/index.md <<EOF
+          ---
+          id: 'index'
+          title: 'Package Index'
+          description: 'Index of all Backstage Packages'
+          ---
+
+          Please use [the new API documentation](https://backstage.io/api/stable) for more information.
+
+          EOF
 
       - name: generate stable docs
         run: yarn docusaurus docs:version stable
@@ -286,7 +301,7 @@ jobs:
 
       # Next docs
       - name: checkout master
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v7
         with:
           clean: false
 
@@ -294,14 +309,8 @@ jobs:
         run: yarn install --immutable
         working-directory: microsite
 
-      - name: download next reference
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: next-reference
-          path: docs/reference
-
       - name: download next OpenAPI API docs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@v8
         with:
           name: next-openapi-docs
           path: docs
@@ -310,26 +319,26 @@ jobs:
         run: yarn build
         working-directory: microsite
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@v8
         with:
           name: storybook
           path: microsite/build/storybook
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@v8
         with:
-          name: stable-reference-beta
+          name: stable-reference
           path: microsite/build/api/stable/
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@v8
         with:
-          name: next-reference-beta
+          name: next-reference
           path: microsite/build/api/next/
 
       - name: Check the build output
         run: ls microsite/build && ls microsite/build/storybook && ls microsite/build/api/stable && ls microsite/build/api/next
 
       - name: Deploy both microsite and storybook to gh-pages
-        uses: JamesIves/github-pages-deploy-action@6c2d9db40f9296374acc17b90404b6e8864128c8 # v4.7.3
+        uses: JamesIves/github-pages-deploy-action@v4
         with:
           branch: gh-pages
           folder: microsite/build

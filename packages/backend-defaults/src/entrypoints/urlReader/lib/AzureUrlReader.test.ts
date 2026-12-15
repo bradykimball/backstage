@@ -29,9 +29,9 @@ import {
   registerMswTestHooks,
 } from '@backstage/backend-test-utils';
 import fs from 'fs-extra';
-import { rest } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import path from 'path';
+import path from 'node:path';
 import { NotModifiedError } from '@backstage/errors';
 import { AzureUrlReader } from './AzureUrlReader';
 import { DefaultReadTreeResponseFactory } from './tree';
@@ -81,13 +81,13 @@ describe('AzureUrlReader', () => {
   describe('read', () => {
     beforeEach(() => {
       worker.use(
-        rest.get('*', (req, res, ctx) =>
-          res(
-            ctx.status(200),
-            ctx.json({
-              url: req.url.toString(),
-              headers: req.headers.all(),
-            }),
+        http.get('*', ({ request }) =>
+          HttpResponse.json(
+            {
+              url: request.url.toString(),
+              headers: Object.fromEntries(request.headers.entries()),
+            },
+            { status: 200 },
           ),
         ),
       );
@@ -120,14 +120,14 @@ describe('AzureUrlReader', () => {
     it.each([
       {
         url: 'https://dev.azure.com/org-name/project-name/_git/repo-name?path=my-template.yaml&version=GBmaster',
-        config: createConfig(),
+        config: createConfig('my-pat'),
         response: expect.objectContaining({
-          url: 'https://dev.azure.com/org-name/project-name/_apis/git/repositories/repo-name/items?api-version=6.0&path=my-template.yaml&version=master',
+          url: 'https://dev.azure.com/org-name/project-name/_apis/git/repositories/repo-name/items?api-version=6.0&path=my-template.yaml&versionDescriptor.version=master&versionDescriptor.versionType=branch',
         }),
       },
       {
         url: 'https://dev.azure.com/org-name/project-name/_git/repo-name?path=my-template.yaml',
-        config: createConfig(),
+        config: createConfig('my-pat'),
         response: expect.objectContaining({
           url: 'https://dev.azure.com/org-name/project-name/_apis/git/repositories/repo-name/items?api-version=6.0&path=my-template.yaml',
         }),
@@ -138,15 +138,6 @@ describe('AzureUrlReader', () => {
         response: expect.objectContaining({
           headers: expect.objectContaining({
             authorization: 'Basic OjAxMjM0NTY3ODk=',
-          }),
-        }),
-      },
-      {
-        url: 'https://dev.azure.com/a/b/_git/repo-name?path=my-template.yaml',
-        config: createConfig(undefined),
-        response: expect.objectContaining({
-          headers: expect.objectContaining({
-            authorization: expect.stringMatching(/^Bearer /),
           }),
         }),
       },
@@ -166,12 +157,12 @@ describe('AzureUrlReader', () => {
     it.each([
       {
         url: 'https://api.com/a/b/blob/master/path/to/c.yaml',
-        config: createConfig(),
+        config: createConfig('my-pat'),
         error: 'Azure URL must point to a git repository',
       },
       {
         url: 'com/a/b/blob/master/path/to/c.yaml',
-        config: createConfig(),
+        config: createConfig('my-pat'),
         error: 'Invalid URL',
       },
       {
@@ -192,6 +183,125 @@ describe('AzureUrlReader', () => {
     });
   });
 
+  describe('factory', () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+
+    afterEach(() => {
+      (process.env as { NODE_ENV?: string }).NODE_ENV = originalNodeEnv;
+      jest.clearAllMocks();
+    });
+
+    const createFactory = (host: string, credential: object) =>
+      AzureUrlReader.factory({
+        config: new ConfigReader({
+          integrations: { azure: [{ host, credentials: [credential] }] },
+        }),
+        logger,
+        treeResponseFactory,
+      });
+
+    it('warns about personal access tokens only for Azure DevOps Services outside of development', () => {
+      jest.clearAllMocks();
+      (process.env as { NODE_ENV?: string }).NODE_ENV = 'production';
+
+      createFactory('dev.azure.com', { personalAccessToken: 'my-pat' });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Personal access token credentials for Azure DevOps Services (dev.azure.com) are deprecated',
+        ),
+      );
+
+      createFactory('my-org.visualstudio.com', {
+        personalAccessToken: 'my-pat',
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(logger.warn).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          'after moving this integration and its repository URLs to dev.azure.com',
+        ),
+      );
+      expect(logger.warn).not.toHaveBeenNthCalledWith(
+        1,
+        expect.stringContaining('after moving'),
+      );
+
+      // Azure DevOps Server
+      createFactory('azure.mycompany.com', { personalAccessToken: 'my-pat' });
+      // Entra ID credentials
+      createFactory('dev.azure.com', { clientId: 'system-assigned' });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+
+      (process.env as { NODE_ENV?: string }).NODE_ENV = 'development';
+      createFactory('dev.azure.com', { personalAccessToken: 'my-pat' });
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('rejected credentials', () => {
+    it('reports rejected credentials when Azure DevOps responds with 203', async () => {
+      worker.use(
+        http.get(
+          '*',
+          () =>
+            new HttpResponse('<html>Sign in</html>', {
+              status: 203,
+              headers: { 'Content-Type': 'text/html' },
+            }),
+        ),
+      );
+      const reader = urlReaderFactory({
+        host: 'dev.azure.com',
+        credentials: [{ personalAccessToken: 'expired-pat' }],
+      });
+
+      await expect(
+        reader.readUrl(
+          'https://dev.azure.com/org/project/_git/repo?path=catalog-info.yaml',
+        ),
+      ).rejects.toThrow(
+        /Azure DevOps rejected the provided credentials.*not expired and is not a global token/,
+      );
+      await expect(
+        reader.readTree('https://dev.azure.com/org/project/_git/repo'),
+      ).rejects.toThrow(/Azure DevOps rejected the provided credentials/);
+
+      // Azure DevOps Server still supports global PATs, so no global-token hint
+      const serverReader = urlReaderFactory({
+        host: 'azure.mycompany.com',
+        credentials: [{ personalAccessToken: 'expired-pat' }],
+      });
+      const serverError = serverReader.readUrl(
+        'https://azure.mycompany.com/org/project/_git/repo?path=catalog-info.yaml',
+      );
+      await expect(serverError).rejects.toThrow(
+        /Azure DevOps rejected the provided credentials.*check that it has not expired\./,
+      );
+      await expect(serverError).rejects.not.toThrow(/global token/);
+
+      // The archive download also rejects the credentials, after commits succeed
+      worker.use(
+        http.get(
+          'https://dev.azure.com/org/project/_apis/git/repositories/repo/commits',
+          () => HttpResponse.json({ value: [{ commitId: '123abc' }] }),
+        ),
+        http.get(
+          'https://dev.azure.com/org/project/_apis/git/repositories/repo/items',
+          () =>
+            new HttpResponse('<html>Sign in</html>', {
+              status: 203,
+              headers: { 'Content-Type': 'text/html' },
+            }),
+        ),
+      );
+      await expect(
+        reader.readTree('https://dev.azure.com/org/project/_git/repo'),
+      ).rejects.toThrow(
+        /Failed to read tree from .*, Azure DevOps rejected the provided credentials/,
+      );
+    });
+  });
+
   describe('readTree', () => {
     const repoBuffer = fs.readFileSync(
       path.resolve(__dirname, '__fixtures__/mock-main.zip'),
@@ -208,22 +318,20 @@ describe('AzureUrlReader', () => {
 
     beforeEach(() => {
       worker.use(
-        rest.get(
+        http.get(
           'https://dev.azure.com/organization/project/_apis/git/repositories/repository/items',
-          (_, res, ctx) =>
-            res(
-              ctx.status(200),
-              ctx.set('Content-Type', 'application/zip'),
-              ctx.body(new Uint8Array(repoBuffer)),
-            ),
+          () =>
+            new HttpResponse(new Uint8Array(repoBuffer), {
+              status: 200,
+              headers: { 'Content-Type': 'application/zip' },
+            }),
         ),
-        rest.get(
+        http.get(
           // https://docs.microsoft.com/en-us/rest/api/azure/devops/git/commits/get%20commits?view=azure-devops-rest-6.0#on-a-branch
           'https://dev.azure.com/organization/project/_apis/git/repositories/repository/commits',
-          (_, res, ctx) =>
-            res(
-              ctx.status(200),
-              ctx.json({
+          () =>
+            HttpResponse.json(
+              {
                 count: 2,
                 value: [
                   {
@@ -235,10 +343,66 @@ describe('AzureUrlReader', () => {
                     comment: 'first commit',
                   },
                 ],
-              }),
+              },
+              { status: 200 },
             ),
         ),
       );
+    });
+
+    it('uses the tag for both the tree etag and archive when a branch shares its name', async () => {
+      const requests: URL[] = [];
+      worker.use(
+        http.get(
+          'https://dev.azure.com/organization/project/_apis/git/repositories/repository/commits',
+          ({ request }) => {
+            const url = new URL(request.url);
+            requests.push(url);
+            return HttpResponse.json({
+              value: [
+                {
+                  commitId:
+                    url.searchParams.get(
+                      'searchCriteria.itemVersion.versionType',
+                    ) === 'tag'
+                      ? 'tag-commit'
+                      : 'branch-commit',
+                },
+              ],
+            });
+          },
+        ),
+        http.get(
+          'https://dev.azure.com/organization/project/_apis/git/repositories/repository/items',
+          ({ request }) => {
+            requests.push(new URL(request.url));
+            return new HttpResponse(new Uint8Array(repoBuffer), {
+              status: 200,
+              headers: { 'Content-Type': 'application/zip' },
+            });
+          },
+        ),
+      );
+
+      const response = await processor.readTree(
+        'https://dev.azure.com/organization/project/_git/repository?version=GTrelease',
+        { etag: 'branch-commit' },
+      );
+
+      expect(response.etag).toBe('tag-commit');
+      expect(requests).toHaveLength(2);
+      expect(
+        requests[0].searchParams.get('searchCriteria.itemVersion.version'),
+      ).toBe('release');
+      expect(
+        requests[0].searchParams.get('searchCriteria.itemVersion.versionType'),
+      ).toBe('tag');
+      expect(requests[1].searchParams.get('versionDescriptor.version')).toBe(
+        'release',
+      );
+      expect(
+        requests[1].searchParams.get('versionDescriptor.versionType'),
+      ).toBe('tag');
     });
 
     it('returns the wanted files from an archive', async () => {
@@ -300,6 +464,27 @@ describe('AzureUrlReader', () => {
       expect(mkDocsFile.toString()).toBe('site_name: Test\n');
       expect(indexMarkdownFile.toString()).toBe('# Test\n');
     });
+
+    it('passes the abort signal to the commits fetch', async () => {
+      const controller = new AbortController();
+      const fetchSpy = jest.spyOn(global, 'fetch');
+
+      try {
+        await processor.readTree(
+          'https://dev.azure.com/organization/project/_git/repository',
+          { signal: controller.signal },
+        );
+
+        const commitsCall = fetchSpy.mock.calls.find(([url]) =>
+          String(url).includes('/commits'),
+        );
+        expect(commitsCall?.[1]).toEqual(
+          expect.objectContaining({ signal: controller.signal }),
+        );
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
   });
 
   describe('search', () => {
@@ -318,22 +503,20 @@ describe('AzureUrlReader', () => {
 
     beforeEach(() => {
       worker.use(
-        rest.get(
+        http.get(
           'https://dev.azure.com/org-name/project-name/_apis/git/repositories/repo-name/items',
-          (_, res, ctx) =>
-            res(
-              ctx.status(200),
-              ctx.set('Content-Type', 'application/zip'),
-              ctx.body(new Uint8Array(repoBuffer)),
-            ),
+          () =>
+            new HttpResponse(new Uint8Array(repoBuffer), {
+              status: 200,
+              headers: { 'Content-Type': 'application/zip' },
+            }),
         ),
-        rest.get(
+        http.get(
           // https://docs.microsoft.com/en-us/rest/api/azure/devops/git/commits/get%20commits?view=azure-devops-rest-6.0#on-a-branch
           'https://dev.azure.com/org-name/project-name/_apis/git/repositories/repo-name/commits',
-          (_, res, ctx) =>
-            res(
-              ctx.status(200),
-              ctx.json({
+          () =>
+            HttpResponse.json(
+              {
                 count: 2,
                 value: [
                   {
@@ -345,7 +528,8 @@ describe('AzureUrlReader', () => {
                     comment: 'first commit',
                   },
                 ],
-              }),
+              },
+              { status: 200 },
             ),
         ),
       );

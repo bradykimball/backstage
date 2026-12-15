@@ -28,6 +28,7 @@ import {
   BackstageCredentials,
   PermissionsService,
 } from '@backstage/backend-plugin-api';
+import { FilterPredicate } from '@backstage/filter-predicates';
 
 export class AuthorizedLocationService implements LocationService {
   private readonly locationService: LocationService;
@@ -45,6 +46,7 @@ export class AuthorizedLocationService implements LocationService {
     spec: LocationInput,
     dryRun: boolean,
     options: {
+      onConflict?: 'refresh' | 'reject';
       credentials: BackstageCredentials;
     },
   ): Promise<{
@@ -83,6 +85,26 @@ export class AuthorizedLocationService implements LocationService {
     return this.locationService.listLocations(options);
   }
 
+  async queryLocations(options: {
+    limit: number;
+    afterId?: string;
+    query?: FilterPredicate;
+    credentials: BackstageCredentials;
+  }): Promise<{ items: Location[]; totalItems: number }> {
+    const authorizationResponse = (
+      await this.permissionApi.authorize(
+        [{ permission: catalogLocationReadPermission }],
+        { credentials: options.credentials },
+      )
+    )[0];
+
+    if (authorizationResponse.result === AuthorizeResult.DENY) {
+      return { items: [], totalItems: 0 };
+    }
+
+    return this.locationService.queryLocations(options);
+  }
+
   async getLocation(
     id: string,
     options: { credentials: BackstageCredentials },
@@ -99,6 +121,33 @@ export class AuthorizedLocationService implements LocationService {
     }
 
     return this.locationService.getLocation(id, options);
+  }
+
+  async updateLocation(
+    id: string,
+    location: LocationInput,
+    options: { credentials: BackstageCredentials },
+  ): Promise<Location> {
+    // Updating the target of a location replaces the location entity and the
+    // entities that it holds, so it requires the same permissions as the
+    // equivalent delete and create operations.
+    const authorizationResponse = await this.permissionApi.authorize(
+      [
+        { permission: catalogLocationCreatePermission },
+        { permission: catalogLocationDeletePermission },
+      ],
+      { credentials: options.credentials },
+    );
+
+    if (
+      authorizationResponse.some(
+        response => response.result !== AuthorizeResult.ALLOW,
+      )
+    ) {
+      throw new NotAllowedError();
+    }
+
+    return this.locationService.updateLocation(id, location, options);
   }
 
   async deleteLocation(

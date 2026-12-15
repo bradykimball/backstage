@@ -4,10 +4,34 @@
 
 ```ts
 import { BasicPermission } from '@backstage/plugin-permission-common';
+import { CatalogModelLayer } from '@backstage/catalog-model/alpha';
+import { JsonObject } from '@backstage/types';
+import { JsonValue } from '@backstage/types';
 import { ResourcePermission } from '@backstage/plugin-permission-common';
 
 // @alpha
 export const actionExecutePermission: ResourcePermission<'scaffolder-action'>;
+
+// @alpha
+export function filterHiddenStepValues(
+  values: Record<string, JsonValue>,
+  steps: ReadonlyArray<{
+    schema: JsonObject;
+    visible: boolean;
+  }>,
+): Record<string, JsonValue>;
+
+// @alpha
+export function resolveParameterSteps(
+  values: Record<string, JsonValue>,
+  steps: ReadonlyArray<{
+    schema: JsonObject;
+    when?: unknown;
+  }>,
+): {
+  visible: boolean[];
+  values: Record<string, JsonValue>;
+};
 
 // @alpha
 export const RESOURCE_TYPE_SCAFFOLDER_ACTION = 'scaffolder-action';
@@ -20,6 +44,9 @@ export const RESOURCE_TYPE_SCAFFOLDER_TEMPLATE = 'scaffolder-template';
 
 // @alpha
 export const scaffolderActionPermissions: ResourcePermission<'scaffolder-action'>[];
+
+// @alpha
+export const scaffolderCatalogModelLayer: CatalogModelLayer;
 
 // @alpha
 export const scaffolderPermissions: (
@@ -46,6 +73,9 @@ export const taskCreatePermission: BasicPermission;
 
 // @alpha
 export const taskReadPermission: ResourcePermission<'scaffolder-task'>;
+
+// @alpha
+export const templateDryRunPermission: BasicPermission;
 
 // @alpha
 export const templateManagementPermission: BasicPermission;

@@ -16,21 +16,22 @@
 
 import { ComponentType } from 'react';
 import {
-  SwappableComponentBlueprint,
   ApiBlueprint,
   ErrorDisplayProps,
   createExtension,
   createFrontendModule,
   ExtensionDefinition,
   FrontendModule,
-  IconBundleBlueprint,
-  RouterBlueprint,
-  SignInPageBlueprint,
-  ThemeBlueprint,
   ErrorDisplay as SwappableErrorDisplay,
   NotFoundErrorPage as SwappableNotFoundErrorPage,
   Progress as SwappableProgress,
 } from '@backstage/frontend-plugin-api';
+import {
+  IconBundleBlueprint,
+  SignInPageBlueprint,
+  SwappableComponentBlueprint,
+  ThemeBlueprint,
+} from '@backstage/plugin-app-react';
 import {
   AnyApiFactory,
   AppComponents,
@@ -86,7 +87,14 @@ export function convertLegacyAppOptions(
     extensions.push(
       IconBundleBlueprint.make({
         name: 'app-options',
-        params: { icons },
+        params: {
+          icons: Object.fromEntries(
+            Object.entries(icons).map(([key, Icon]) => [
+              key,
+              <Icon fontSize="inherit" />,
+            ]),
+          ),
+        },
       }),
     );
   }
@@ -139,10 +147,8 @@ export function convertLegacyAppOptions(
       );
     }
     if (Router) {
-      extensions.push(
-        RouterBlueprint.make({
-          params: { component: componentCompatWrapper(Router) },
-        }),
+      throw new Error(
+        'components.Router is not supported by convertLegacyAppOptions. Remove a plain BrowserRouter, move global providers to AppRootWrapperBlueprint, and give a page its own routing context by rendering a page router such as ReactRouterV6PageRouter inside its PageBlueprint loader.',
       );
     }
     if (SignInPage) {

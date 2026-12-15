@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { resolve as resolvePath } from 'path';
+import { resolve as resolvePath } from 'node:path';
 import { createFilesystemRenameAction } from './rename';
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
 import fs from 'fs-extra';
@@ -157,6 +157,29 @@ describe('fs:rename', () => {
     const afterContent = await fs.readFile(filePath, 'utf-8');
 
     expect(beforeContent).toEqual(afterContent);
+  });
+
+  it('should throw when renaming into a .git directory', async () => {
+    for (const to of [
+      '.git',
+      '.git/objects',
+      'nested/.git/config',
+      '.GIT',
+      '.Git/HEAD',
+    ]) {
+      await expect(
+        action.handler({
+          ...mockContext,
+          input: {
+            files: [{ from: 'a-folder', to }],
+          },
+        }),
+      ).rejects.toThrow('files must not be renamed into a .git directory');
+    }
+
+    expect(
+      fs.existsSync(resolvePath(workspacePath, 'a-folder', 'file.md')),
+    ).toBe(true);
   });
 
   it('should call fs.move with the correct values', async () => {

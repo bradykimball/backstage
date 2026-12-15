@@ -15,7 +15,7 @@
  */
 
 import { RuleTester } from 'eslint';
-import path from 'path';
+import path from 'node:path';
 import rule from '../rules/no-mixed-plugin-imports';
 
 const RULE = 'no-mixed-plugin-imports';
@@ -55,6 +55,29 @@ ruleTester.run(RULE, rule, {
     {
       code: `import '@internal/foo'`,
       filename: path.join(FIXTURE, 'packages/bar/src/index.ts'),
+      errors: [
+        ERR(
+          '@internal/bar',
+          'frontend-plugin',
+          '@internal/foo',
+          'frontend-plugin',
+        ),
+      ],
+    },
+    {
+      // A negated pattern that names the package's location must not exclude
+      // files in that package just because their relative path differs. The
+      // pattern spells out the fixture path, so that it also matches when the
+      // checkout itself is below a directory that starts with a dot.
+      code: `import '@internal/foo'`,
+      filename: path.join(FIXTURE, 'packages/bar/src/index.ts'),
+      options: [
+        {
+          excludedFiles: [
+            `!${FIXTURE.split(path.sep).join('/')}/packages/bar/**`,
+          ],
+        },
+      ],
       errors: [
         ERR(
           '@internal/bar',

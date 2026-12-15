@@ -17,7 +17,7 @@
 import { Entity, stringifyEntityRef } from '@backstage/catalog-model';
 import { Knex } from 'knex';
 import { DbRefreshStateRow } from '../../tables';
-import { v4 as uuid } from 'uuid';
+import { randomUUID as uuid } from 'node:crypto';
 import {
   LoggerService,
   isDatabaseConflictError,
@@ -30,13 +30,14 @@ import {
 export async function insertUnprocessedEntity(options: {
   tx: Knex | Knex.Transaction;
   entity: Entity;
+  entityRef?: string;
   hash: string;
   locationKey?: string;
   logger: LoggerService;
 }): Promise<boolean> {
   const { tx, entity, hash, logger, locationKey } = options;
 
-  const entityRef = stringifyEntityRef(entity);
+  const entityRef = options.entityRef ?? stringifyEntityRef(entity);
   const serializedEntity = JSON.stringify(entity);
 
   try {

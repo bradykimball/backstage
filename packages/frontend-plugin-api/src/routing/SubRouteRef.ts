@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-import { RouteRef, toInternalRouteRef } from './RouteRef';
+import { OpaqueRouteRef, OpaqueSubRouteRef } from '@internal/frontend';
+import { RouteRef } from './RouteRef';
 import { AnyRouteRefParams } from './types';
 
 // Should match the pattern in react-router
 const PARAM_PATTERN = /^\w+$/;
 
 /**
- * Descriptor of a route relative to an absolute {@link RouteRef}.
+ * Descriptor of a route relative to a {@link RouteRef} or another sub-route.
  *
  * @remarks
  *
@@ -32,10 +33,13 @@ const PARAM_PATTERN = /^\w+$/;
 export interface SubRouteRef<
   TParams extends AnyRouteRefParams = AnyRouteRefParams,
 > {
+  /** Marker for an opaque route reference. */
   readonly $$type: '@backstage/SubRouteRef';
 
+  /** The route parameters that the bound path must supply. */
   readonly T: TParams;
 
+  /** The path pattern of this sub-route, relative to its parent route. */
   readonly path: string;
 }
 
@@ -48,59 +52,6 @@ export interface InternalSubRouteRef<
   getParams(): string[];
   getParent(): RouteRef;
   getDescription(): string;
-}
-
-/** @internal */
-export function toInternalSubRouteRef<
-  TParams extends AnyRouteRefParams = AnyRouteRefParams,
->(resource: SubRouteRef<TParams>): InternalSubRouteRef<TParams> {
-  const r = resource as InternalSubRouteRef<TParams>;
-  if (r.$$type !== '@backstage/SubRouteRef') {
-    throw new Error(`Invalid SubRouteRef, bad type '${r.$$type}'`);
-  }
-
-  return r;
-}
-
-/** @internal */
-export function isSubRouteRef(opaque: {
-  $$type: string;
-}): opaque is SubRouteRef {
-  return opaque.$$type === '@backstage/SubRouteRef';
-}
-
-/** @internal */
-export class SubRouteRefImpl<TParams extends AnyRouteRefParams>
-  implements SubRouteRef<TParams>
-{
-  readonly $$type = '@backstage/SubRouteRef';
-  readonly version = 'v1';
-  declare readonly T: never;
-
-  #params: string[];
-  #parent: RouteRef;
-
-  constructor(readonly path: string, params: string[], parent: RouteRef) {
-    this.#params = params;
-    this.#parent = parent;
-  }
-
-  getParams(): string[] {
-    return this.#params;
-  }
-
-  getParent(): RouteRef {
-    return this.#parent;
-  }
-
-  getDescription(): string {
-    const parent = toInternalRouteRef(this.#parent);
-    return `at ${this.path} with parent ${parent.getDescription()}`;
-  }
-
-  toString(): string {
-    return `SubRouteRef{${this.getDescription()}}`;
-  }
 }
 
 /**
@@ -163,13 +114,19 @@ export function createSubRouteRef<
   ParentParams extends AnyRouteRefParams = never,
 >(config: {
   path: Path;
-  parent: RouteRef<ParentParams>;
+  parent: RouteRef<ParentParams> | SubRouteRef<ParentParams>;
 }): MakeSubRouteRef<PathParams<Path>, ParentParams> {
   const { path, parent } = config;
   type Params = PathParams<Path>;
 
-  const internalParent = toInternalRouteRef(parent);
-  const parentParams = internalParent.getParams();
+  const subRouteParent = OpaqueSubRouteRef.isType(parent)
+    ? OpaqueSubRouteRef.toInternal(parent)
+    : undefined;
+  const parentRef = subRouteParent?.getParent() ?? (parent as RouteRef);
+  const internalParent = OpaqueRouteRef.toInternal(parentRef);
+  const parentParams =
+    subRouteParent?.getParams() ?? internalParent.getParams();
+  const subPath = subRouteParent ? `${subRouteParent.path}${path}` : path;
 
   // Collect runtime parameters from the path, e.g. ['bar', 'baz'] from '/foo/:bar/:baz'
   const pathParams = path
@@ -195,14 +152,22 @@ export function createSubRouteRef<
     }
   }
 
-  // We ensure that the type of the return type is sane here
-  const subRouteRef = new SubRouteRefImpl(
-    path,
-    params as string[],
-    parent,
-  ) as SubRouteRef<TrimEmptyParams<MergeParams<Params, ParentParams>>>;
-
-  // But skip type checking of the return value itself, because the conditional
-  // type checking of the parent parameter overlap is tricky to express.
-  return subRouteRef as any;
+  return OpaqueSubRouteRef.createInstance('v1', {
+    T: undefined as unknown as TrimEmptyParams<
+      MergeParams<Params, ParentParams>
+    >,
+    path: subPath,
+    getParams() {
+      return params;
+    },
+    getParent() {
+      return parentRef;
+    },
+    getDescription() {
+      return `at ${subPath} with parent ${internalParent.getDescription()}`;
+    },
+    toString() {
+      return `subRouteRef{path='${subPath}',parent=${parentRef}}`;
+    },
+  });
 }

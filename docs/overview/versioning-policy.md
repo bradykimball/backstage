@@ -164,12 +164,16 @@ The Backstage project uses [Node.js](https://nodejs.org/) for both its developme
 tooling and backend runtime. In order for expectations to be clear we use the
 following schedule for determining the [Node.js releases](https://nodejs.org/en/about/previous-releases) that we support:
 
-- At any given point in time we support exactly two adjacent even-numbered
-  releases of Node.js, for example v12 and v14.
-- Once a new Node.js release becomes _Active LTS_ we switch to support that
-  release and the previous one. The switch is not immediate but done as soon
-  as possible. You can find the Node.js version supported by each release
-  in the `engines` field in the root `package.json` of a new app.
+- At any given point in time we support the two most recent Node.js releases
+  that have reached Long Term Support (LTS).
+- Once a new Node.js release enters LTS we switch to support that release and
+  the previous LTS release. The switch is not immediate but done as soon as
+  possible.
+- For each supported release we require a minimum version, which is at least
+  the first LTS version of that release and can be higher when dependencies
+  need it. You can find the minimum versions in the `engines` field in the
+  root `package.json` of a new app, and `@backstage/create-app` checks them
+  before creating an app.
 
 When we say _Supporting_ a Node.js release, that means the following:
 
@@ -177,7 +181,7 @@ When we say _Supporting_ a Node.js release, that means the following:
 - New Backstage projects created with `@backstage/create-app` will have their `engines.node` version set accordingly.
 - Dropping compatibility with unsupported releases is not considered a breaking change. This includes using new syntax or APIs, as well as bumping dependencies that drop support for these versions.
 
-Based on the above Backstage supports Node.js 20 and 22 as of the `1.33.0` release.
+Based on the above Backstage supports Node.js 24 and 26 as of the `1.57.0` release.
 
 ## TypeScript Releases
 
@@ -195,4 +199,4 @@ The Backstage project recommends and supports using PostgreSQL for persistent st
 
 The PostgreSQL [versioning policy](https://www.postgresql.org/support/versioning/) is to release a new major version every year with new features which is then supported for 5 years after its initial release.
 
-Our policy mirrors the PostgreSQL versioning policy - we will support the last 5 major versions. We will also test the newest and oldest versions in that range. For example, if the range we support is currently 13 to 17, then we would only test 13 and 17 explicitly.
+Our policy mirrors the PostgreSQL versioning policy - we will support the last 5 major versions. We will also test the newest and oldest versions in that range. For example, if the range we support is currently 14 to 18, then we would only test 14 and 18 explicitly.

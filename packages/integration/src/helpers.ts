@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import parseGitUrl from 'git-url-parse';
-import { trimEnd } from 'lodash';
+import lodash from 'lodash';
 import { ScmIntegration, ScmIntegrationsGroup } from './types';
+import { parseGitUrlSafe } from './parseGitUrlSafe';
 
 /** Checks whether the given argument is a valid URL hostname */
 export function isValidHost(host: string): boolean {
@@ -84,11 +84,17 @@ export function defaultScmResolveUrl(options: {
 
   if (url.startsWith('/')) {
     // If it is an absolute path, move relative to the repo root
-    const { href, filepath } = parseGitUrl(base);
+    // The owner and name of the base are only used to locate the path
+    // within the base URL here, never to construct request URLs, so the
+    // delimiter check of the guard is skipped; object names on storage
+    // providers may contain `#` or `?`
+    const { href, filepath } = parseGitUrlSafe(base, {
+      allowUrlDelimiters: true,
+    });
 
     updated = new URL(href);
 
-    const repoRootPath = trimEnd(
+    const repoRootPath = lodash.trimEnd(
       updated.pathname.substring(0, updated.pathname.length - filepath.length),
       '/',
     );
@@ -105,21 +111,4 @@ export function defaultScmResolveUrl(options: {
     updated.hash = `L${lineNumber}`;
   }
   return updated.toString();
-}
-
-/**
- * Sets up handlers for request mocking
- *
- * Copied from test-utils, as that is a frontend-only package
- *
- * @param worker - service worker
- */
-export function registerMswTestHooks(worker: {
-  listen: (t: any) => void;
-  close: () => void;
-  resetHandlers: () => void;
-}) {
-  beforeAll(() => worker.listen({ onUnhandledRequest: 'error' }));
-  afterAll(() => worker.close());
-  afterEach(() => worker.resetHandlers());
 }

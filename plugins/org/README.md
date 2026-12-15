@@ -1,8 +1,5 @@
 # Org Plugin for Backstage
 
-> Disclaimer:
-> If you are looking for documentation on the experimental new frontend system support, please go [here](./README-alpha.md).
-
 ## Features
 
 - Show Group Page
@@ -20,6 +17,33 @@ Here's an example of what the Group Page looks like:
 Here's an example of what the User Profile looks like:
 
 ![Group Page example](./docs/user-profile-example.png)
+
+## Installation
+
+```bash
+# From your Backstage root directory
+yarn --cwd packages/app add @backstage/plugin-org
+```
+
+Once installed, the plugin is automatically available in your app through the default feature discovery. For more details and alternative installation methods, see [installing plugins](https://backstage.io/docs/frontend-system/building-apps/installing-plugins).
+
+You can enable entity cards on the catalog entity page through configuration:
+
+```yaml
+# app-config.yaml
+app:
+  extensions:
+    - entity-card:org/group-profile
+    - entity-card:org/members-list
+    - entity-card:org/ownership
+    - entity-card:org/user-profile
+```
+
+For the full list of available extensions and their configuration options, see the [README-alpha.md](./README-alpha.md).
+
+## Old Frontend System
+
+If your Backstage app uses the old frontend system, you need to manually wire the plugin into your app as outlined in this section. If you are on the new frontend system, you can skip this.
 
 ### MyGroupsSidebarItem
 
@@ -59,3 +83,32 @@ Once added MyGroupsSidebarItem will work in three ways:
 3. The user is logged in and a member of more than one group: the MyGroupsSidebarItem will display a single items with a sub-menu with all the related groups like this:
 
    ![MyGroupsSidebarItem multiple example](./docs/mygroupssidebaritem-multiple.png)
+
+### UserAvatar and custom member avatars
+
+Org plugin surfaces such as `MembersListCard` and `UserProfileCard` render user avatars through the shared `UserAvatar` swappable component. By default, avatars use `entity.spec.profile.picture` from the catalog; when that field is empty, initials are shown.
+
+To customize avatar rendering (for example, when profile pictures are not stored on catalog entities), override `UserAvatar` once in your app module:
+
+```tsx
+import { createFrontendModule } from '@backstage/frontend-plugin-api';
+import { SwappableComponentBlueprint } from '@backstage/plugin-app-react';
+import { UserAvatar } from '@backstage/plugin-org';
+
+export const appModuleOrg = createFrontendModule({
+  pluginId: 'app',
+  extensions: [
+    SwappableComponentBlueprint.make({
+      name: 'org-user-avatar',
+      params: defineParams =>
+        defineParams({
+          component: UserAvatar,
+          loader: () =>
+            import('./YourCustomComponent').then(m => m.YourCustomComponent),
+        }),
+    }),
+  ],
+});
+```
+
+When no override is registered, behavior is unchanged.

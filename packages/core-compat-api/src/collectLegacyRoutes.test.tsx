@@ -81,7 +81,7 @@ describe('collectLegacyRoutes', () => {
 
     expect(
       collected.map(p => ({
-        id: p.$$type === '@backstage/FrontendPlugin' ? p.id : p.pluginId,
+        id: p.pluginId,
         extensions: OpaqueFrontendPlugin.toInternal(p).extensions.map(e => ({
           id: e.id,
           attachTo: e.attachTo,
@@ -156,7 +156,7 @@ describe('collectLegacyRoutes', () => {
               if={isKind('component')}
               children={
                 <EntityLayout>
-                  <EntityAboutCard variant="gridItem" />
+                  <EntityAboutCard />
                 </EntityLayout>
               }
             />
@@ -180,7 +180,7 @@ describe('collectLegacyRoutes', () => {
 
     expect(
       collected.map(p => ({
-        id: p.$$type === '@backstage/FrontendPlugin' ? p.id : p.pluginId,
+        id: p.pluginId,
         extensions: OpaqueFrontendPlugin.toInternal(p).extensions.map(e => ({
           id: e.id,
           attachTo: e.attachTo,

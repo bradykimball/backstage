@@ -19,6 +19,7 @@ import { GithubAppConfig, GithubIntegrationConfig } from './config';
 import { createAppAuth } from '@octokit/auth-app';
 import { Octokit, RestEndpointMethodTypes } from '@octokit/rest';
 import { DateTime } from 'luxon';
+import lodash from 'lodash';
 import {
   GithubCredentials,
   GithubCredentialsProvider,
@@ -91,6 +92,27 @@ const HEADERS = {
   Accept: 'application/vnd.github.machine-man-preview+json',
 };
 
+type Installations =
+  RestEndpointMethodTypes['apps']['listInstallations']['response']['data'];
+
+// How long a listInstallations response may be reused before refetching.
+// Short enough that newly-added installations show up quickly, long enough
+// that token refresh cycles don't re-paginate on every miss.
+const INSTALLATIONS_CACHE_TTL_MINUTES = 10;
+
+// Minimum time between on-demand refreshes triggered by an owner miss. This
+// keeps the cache from being paginated on every lookup for an unknown owner,
+// while still letting a newly-added installation show up before the TTL.
+const INSTALLATIONS_REFRESH_THROTTLE_SECONDS = 60;
+
+function isStaleInstallationError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const status = (error as { status?: unknown }).status;
+  return status === 404 || status === 410;
+}
+
 /**
  * GithubAppManager issues and caches tokens for a specific GitHub App.
  */
@@ -100,10 +122,18 @@ class GithubAppManager {
   private readonly baseAuthConfig: { appId: number; privateKey: string };
   private readonly cache = new Cache();
   private readonly allowedInstallationOwners: string[] | undefined; // undefined allows all installations
+  private installationsCache?: {
+    data: Installations;
+    fetchedAt: DateTime;
+    expiresAt: DateTime;
+  };
+  private lastInstallationsRefreshAttempt?: DateTime;
+  private pendingInstallations?: Promise<Installations>;
+  public readonly publicAccess: boolean;
 
   constructor(config: GithubAppConfig, baseUrl?: string) {
     this.allowedInstallationOwners = config.allowedInstallationOwners?.map(
-      owner => owner.toLocaleLowerCase('en-US'),
+      owner => owner.toLowerCase(),
     );
     this.baseUrl = baseUrl;
     this.baseAuthConfig = {
@@ -116,18 +146,26 @@ class GithubAppManager {
       authStrategy: createAppAuth,
       auth: this.baseAuthConfig,
     });
+    this.publicAccess = config.publicAccess ?? false;
   }
 
   async getInstallationCredentials(
-    owner: string,
+    owner?: string,
     repo?: string,
   ): Promise<{ accessToken: string | undefined }> {
+    // No owner means a bare host URL (e.g. https://github.com) — return an
+    // app-level JWT rather than an installation token.
+    if (!owner) {
+      const auth = createAppAuth({
+        appId: this.baseAuthConfig.appId,
+        privateKey: this.baseAuthConfig.privateKey,
+      });
+      const { token } = await auth({ type: 'app' });
+      return { accessToken: token };
+    }
+
     if (this.allowedInstallationOwners) {
-      if (
-        !this.allowedInstallationOwners?.includes(
-          owner.toLocaleLowerCase('en-US'),
-        )
-      ) {
+      if (!this.allowedInstallationOwners?.includes(owner.toLowerCase())) {
         return { accessToken: undefined }; // An empty token allows anonymous access to public repos
       }
     }
@@ -141,10 +179,7 @@ class GithubAppManager {
         throw new Error(`The GitHub application for ${owner} is suspended`);
       }
 
-      const result = await this.appClient.apps.createInstallationAccessToken({
-        installation_id: installationId,
-        headers: HEADERS,
-      });
+      const result = await this.createInstallationAccessToken(installationId);
 
       let repositoryNames;
 
@@ -170,32 +205,157 @@ class GithubAppManager {
     });
   }
 
-  getInstallations(): Promise<
-    RestEndpointMethodTypes['apps']['listInstallations']['response']['data']
-  > {
-    return this.appClient.paginate(this.appClient.apps.listInstallations);
+  async getPublicInstallationToken(): Promise<{ accessToken: string }> {
+    const installations = await this.getCachedInstallations();
+    const allowedOwners = this.allowedInstallationOwners;
+
+    // Only installations whose owner is within the allow list of this app
+    // may provide the public access fallback token; an app without an
+    // allow list allows all installations
+    const installation = allowedOwners
+      ? installations.find(
+          inst =>
+            inst.account &&
+            'login' in inst.account &&
+            allowedOwners.includes(inst.account.login?.toLowerCase()),
+        )
+      : installations[0];
+
+    if (!installation) {
+      throw new Error(`No installation found for public app`);
+    }
+
+    return this.cache.getOrCreateToken(
+      `public:${installation.id}`,
+      undefined,
+      async () => {
+        const result = await this.createInstallationAccessToken(
+          installation.id,
+        );
+
+        return {
+          token: result.data.token,
+          expiresAt: DateTime.fromISO(result.data.expires_at),
+        };
+      },
+    );
+  }
+
+  private async createInstallationAccessToken(installationId: number) {
+    try {
+      return await this.appClient.apps.createInstallationAccessToken({
+        installation_id: installationId,
+        headers: HEADERS,
+      });
+    } catch (error) {
+      // A 404/410 means the installation referenced in our cache no longer
+      // exists, so drop the cache to force a refresh on the next lookup.
+      if (isStaleInstallationError(error)) {
+        this.installationsCache = undefined;
+      }
+      throw error;
+    }
+  }
+
+  async getInstallations(): Promise<Installations> {
+    const installations = await this.getCachedInstallations();
+    const allowedOwners = this.allowedInstallationOwners;
+    if (!allowedOwners) {
+      return lodash.cloneDeep(installations);
+    }
+
+    // Only installations whose owner is within the allow list of this app
+    // are exposed through installation enumeration
+    return lodash.cloneDeep(
+      installations.filter(
+        installation =>
+          installation.account &&
+          'login' in installation.account &&
+          allowedOwners.includes(installation.account.login?.toLowerCase()),
+      ),
+    );
+  }
+
+  private async getCachedInstallations(
+    options: { forceRefresh?: boolean } = {},
+  ): Promise<Installations> {
+    if (
+      !options.forceRefresh &&
+      this.installationsCache &&
+      DateTime.local() < this.installationsCache.expiresAt
+    ) {
+      return this.installationsCache.data;
+    }
+    if (!this.pendingInstallations) {
+      const pending = this.appClient
+        .paginate(this.appClient.apps.listInstallations)
+        .then(response => {
+          // GitHub has been observed to return null entries in this list,
+          // which would make every lookup against the cached list throw
+          const data = response.filter(Boolean);
+          const now = DateTime.local();
+          this.installationsCache = {
+            data,
+            fetchedAt: now,
+            expiresAt: now.plus({ minutes: INSTALLATIONS_CACHE_TTL_MINUTES }),
+          };
+          return data;
+        })
+        .finally(() => {
+          this.lastInstallationsRefreshAttempt = DateTime.local();
+          if (this.pendingInstallations === pending) {
+            this.pendingInstallations = undefined;
+          }
+        });
+      this.pendingInstallations = pending;
+    }
+    return await this.pendingInstallations;
   }
 
   private async getInstallationData(owner: string): Promise<InstallationData> {
-    const allInstallations = await this.getInstallations();
-    const installation = allInstallations.find(
-      inst =>
-        inst.account &&
-        'login' in inst.account &&
-        inst.account.login?.toLocaleLowerCase('en-US') ===
-          owner.toLocaleLowerCase('en-US'),
-    );
+    const ownerLower = owner.toLowerCase();
+    const find = (list: Installations) =>
+      list.find(
+        inst =>
+          inst.account &&
+          'login' in inst.account &&
+          inst.account.login?.toLowerCase() === ownerLower,
+      );
+
+    let installations = await this.getCachedInstallations();
+    let installation = find(installations);
+
+    // Owner not in cache — a newly-created installation may have appeared
+    // since we last paginated. Force a refresh (throttled) before failing.
+    if (!installation && this.canRefreshInstallations()) {
+      installations = await this.getCachedInstallations({
+        forceRefresh: true,
+      });
+      installation = find(installations);
+    }
+
     if (installation) {
       return {
         installationId: installation.id,
         suspended: Boolean(installation.suspended_by),
       };
     }
+
     const notFoundError = new Error(
       `No app installation found for ${owner} in ${this.baseAuthConfig.appId}`,
     );
     notFoundError.name = 'NotFoundError';
     throw notFoundError;
+  }
+
+  private canRefreshInstallations(): boolean {
+    if (!this.installationsCache) {
+      return true;
+    }
+    const refreshReference =
+      this.lastInstallationsRefreshAttempt ?? this.installationsCache.fetchedAt;
+    const age = DateTime.local().diff(refreshReference).as('seconds');
+    return age >= INSTALLATIONS_REFRESH_THROTTLE_SECONDS;
   }
 }
 
@@ -228,7 +388,10 @@ export class GithubAppCredentialsMux {
     return installs.flat();
   }
 
-  async getAppToken(owner: string, repo?: string): Promise<string | undefined> {
+  async getAppToken(
+    owner?: string,
+    repo?: string,
+  ): Promise<string | undefined> {
     if (this.apps.length === 0) {
       return undefined;
     }
@@ -245,8 +408,24 @@ export class GithubAppCredentialsMux {
     const result = results.find(
       resultItem => resultItem.credentials?.accessToken,
     );
+
     if (result) {
       return result.credentials!.accessToken;
+    }
+
+    // If there was no token returned, then let's find a public access app and use an installation to get a token.
+    const publicAccessApp = this.apps.find(app => app.publicAccess);
+    if (publicAccessApp) {
+      const publicResult = await publicAccessApp
+        .getPublicInstallationToken()
+        .then(
+          credentials => ({ credentials, error: undefined }),
+          error => ({ credentials: undefined, error }),
+        );
+
+      if (publicResult.credentials?.accessToken) {
+        return publicResult.credentials.accessToken;
+      }
     }
 
     const errors = results.map(r => r.error);

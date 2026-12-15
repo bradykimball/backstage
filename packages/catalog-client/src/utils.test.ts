@@ -14,7 +14,118 @@
  * limitations under the License.
  */
 
-import { splitRefsIntoChunks } from './utils';
+import { CATALOG_FILTER_EXISTS } from './types/api';
+import { convertFilterToPredicate, splitRefsIntoChunks } from './utils';
+
+describe('convertFilterToPredicate', () => {
+  it('converts a single string value', () => {
+    expect(convertFilterToPredicate({ kind: 'component' })).toEqual({
+      kind: 'component',
+    });
+  });
+
+  it('converts multiple keys into $all', () => {
+    expect(
+      convertFilterToPredicate({
+        kind: 'component',
+        'spec.type': 'service',
+      }),
+    ).toEqual({
+      $all: [{ kind: 'component' }, { 'spec.type': 'service' }],
+    });
+  });
+
+  it('converts an array of string values into $in', () => {
+    expect(
+      convertFilterToPredicate({ 'spec.type': ['service', 'website'] }),
+    ).toEqual({
+      'spec.type': { $in: ['service', 'website'] },
+    });
+  });
+
+  it('converts CATALOG_FILTER_EXISTS into $exists', () => {
+    expect(
+      convertFilterToPredicate({ 'spec.owner': CATALOG_FILTER_EXISTS }),
+    ).toEqual({
+      'spec.owner': { $exists: true },
+    });
+  });
+
+  it('converts an array of records into $any (OR)', () => {
+    expect(
+      convertFilterToPredicate([{ kind: 'component' }, { kind: 'api' }]),
+    ).toEqual({
+      $any: [{ kind: 'component' }, { kind: 'api' }],
+    });
+  });
+
+  it('converts array of records with multiple keys each', () => {
+    expect(
+      convertFilterToPredicate([
+        { kind: 'component', 'spec.type': 'service' },
+        { kind: 'api' },
+      ]),
+    ).toEqual({
+      $any: [
+        { $all: [{ kind: 'component' }, { 'spec.type': 'service' }] },
+        { kind: 'api' },
+      ],
+    });
+  });
+
+  it('lets string values take precedence over CATALOG_FILTER_EXISTS', () => {
+    // Matches the legacy query parameter, where `filter=spec.owner,spec.owner=team-a`
+    // is parsed by the backend as just `spec.owner=team-a`
+    expect(
+      convertFilterToPredicate({
+        'spec.owner': [CATALOG_FILTER_EXISTS, 'team-a'],
+      }),
+    ).toEqual({
+      'spec.owner': 'team-a',
+    });
+    expect(
+      convertFilterToPredicate({
+        'spec.owner': [CATALOG_FILTER_EXISTS, 'team-a', 'team-b'],
+      }),
+    ).toEqual({
+      'spec.owner': { $in: ['team-a', 'team-b'] },
+    });
+  });
+
+  it('converts a single-element array filter without wrapping in $any', () => {
+    expect(convertFilterToPredicate([{ kind: 'component' }])).toEqual({
+      kind: 'component',
+    });
+  });
+
+  it('ignores entries with no valid values', () => {
+    expect(
+      convertFilterToPredicate({ kind: 'component', other: [] as string[] }),
+    ).toEqual({ kind: 'component' });
+  });
+
+  it('returns undefined for filters that do not constrain anything', () => {
+    expect(convertFilterToPredicate([])).toBeUndefined();
+    expect(convertFilterToPredicate({})).toBeUndefined();
+    expect(convertFilterToPredicate([{}, {}])).toBeUndefined();
+    expect(convertFilterToPredicate({ kind: [] as string[] })).toBeUndefined();
+  });
+
+  it('drops records without keys rather than matching everything', () => {
+    // The legacy query parameter omits empty records entirely
+    expect(
+      convertFilterToPredicate([{ kind: 'component' }, {}, { kind: 'api' }]),
+    ).toEqual({
+      $any: [{ kind: 'component' }, { kind: 'api' }],
+    });
+  });
+
+  it('ignores symbols other than CATALOG_FILTER_EXISTS', () => {
+    expect(
+      convertFilterToPredicate({ kind: [Symbol('other'), 'component'] }),
+    ).toEqual({ kind: 'component' });
+  });
+});
 
 describe('splitRefsIntoChunks', () => {
   it('splits by count limit', () => {

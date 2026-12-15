@@ -15,39 +15,42 @@
  */
 
 import { BackendFeature, ServiceFactory } from '@backstage/backend-plugin-api';
+import { isPromise, unwrapFeature } from '@internal/backend';
 import { BackendInitializer } from './BackendInitializer';
-import { unwrapFeature } from './helpers';
-import { Backend } from './types';
+import {
+  Backend,
+  BackendStartupResult,
+  ExtensionPointFactoryMiddleware,
+} from './types';
 
 export class BackstageBackend implements Backend {
   #initializer: BackendInitializer;
 
-  constructor(defaultServiceFactories: ServiceFactory[]) {
-    this.#initializer = new BackendInitializer(defaultServiceFactories);
+  constructor(
+    defaultServiceFactories: ServiceFactory[],
+    extensionPointFactoryMiddleware?: ExtensionPointFactoryMiddleware[],
+    instanceId?: string,
+  ) {
+    this.#initializer = new BackendInitializer(
+      defaultServiceFactories,
+      extensionPointFactoryMiddleware,
+      instanceId,
+    );
   }
 
   add(feature: BackendFeature | Promise<{ default: BackendFeature }>): void {
     if (isPromise(feature)) {
-      this.#initializer.add(feature.then(f => unwrapFeature(f.default)));
+      this.#initializer.add(feature.then(unwrapFeature));
     } else {
       this.#initializer.add(unwrapFeature(feature));
     }
   }
 
-  async start(): Promise<void> {
-    await this.#initializer.start();
+  async start(): Promise<{ result: BackendStartupResult }> {
+    return await this.#initializer.start();
   }
 
   async stop(): Promise<void> {
     await this.#initializer.stop();
   }
-}
-
-function isPromise<T>(value: unknown | Promise<T>): value is Promise<T> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'then' in value &&
-    typeof value.then === 'function'
-  );
 }

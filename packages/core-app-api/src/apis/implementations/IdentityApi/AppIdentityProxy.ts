@@ -68,9 +68,16 @@ export class AppIdentityProxy implements IdentityApi {
     identityApi: CompatibilityIdentityApi,
     targetOptions: { signOutTargetUrl: string },
   ) {
+    if (this.target) {
+      return;
+    }
     this.target = identityApi;
     this.signOutTargetUrl = targetOptions.signOutTargetUrl;
     this.resolveTarget(identityApi);
+  }
+
+  isTargetSet(): boolean {
+    return Boolean(this.target);
   }
 
   getUserId(): string {
@@ -133,7 +140,11 @@ export class AppIdentityProxy implements IdentityApi {
 
     await this.#cookieAuthSignOut?.();
 
-    window.location.href = this.signOutTargetUrl;
+    this.navigateToUrl(this.signOutTargetUrl);
+  }
+
+  private navigateToUrl(url: string): void {
+    window.location.href = url;
   }
 
   enableCookieAuth(ctx: {

@@ -14,15 +14,84 @@
  * limitations under the License.
  */
 
+import type {
+  FilterPredicate,
+  FilterPredicateExpression,
+} from '@backstage/filter-predicates';
 import {
+  CATALOG_FILTER_EXISTS,
+  EntityFilterQuery,
   QueryEntitiesCursorRequest,
   QueryEntitiesInitialRequest,
+  QueryEntitiesRequest,
 } from './types/api';
 
 export function isQueryEntitiesInitialRequest(
-  request: QueryEntitiesInitialRequest,
+  request: QueryEntitiesRequest,
 ): request is QueryEntitiesInitialRequest {
   return !(request as QueryEntitiesCursorRequest).cursor;
+}
+
+/**
+ * Check if a cursor contains a predicate query by attempting to decode it.
+ * @internal
+ */
+export function cursorContainsQuery(cursor: string): boolean {
+  try {
+    const decoded = JSON.parse(atob(cursor));
+    return 'query' in decoded;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts an {@link EntityFilterQuery} into an equivalent filter predicate.
+ *
+ * @remarks
+ *
+ * The semantics match those of the legacy filter query parameter: records in
+ * an array are combined using `$any`, and keys within a record using `$all`.
+ * Keys whose values are empty are ignored, and so are records that end up
+ * without keys. If a key has both string values and `CATALOG_FILTER_EXISTS`,
+ * the string values take precedence.
+ *
+ * @internal
+ * @returns The predicate, or `undefined` if the filter does not constrain
+ *          the result in any way.
+ */
+export function convertFilterToPredicate(
+  filter: EntityFilterQuery,
+): FilterPredicate | undefined {
+  const clauses: FilterPredicate[] = [];
+
+  for (const record of [filter].flat()) {
+    const parts: FilterPredicateExpression[] = [];
+
+    for (const [key, value] of Object.entries(record)) {
+      const values = [value].flat();
+      const strings = values.filter((v): v is string => typeof v === 'string');
+
+      if (strings.length === 1) {
+        parts.push({ [key]: strings[0] } as FilterPredicateExpression);
+      } else if (strings.length > 1) {
+        parts.push({ [key]: { $in: strings } } as FilterPredicateExpression);
+      } else if (values.some(v => v === CATALOG_FILTER_EXISTS)) {
+        parts.push({ [key]: { $exists: true } } as FilterPredicateExpression);
+      }
+    }
+
+    if (parts.length === 1) {
+      clauses.push(parts[0]);
+    } else if (parts.length > 1) {
+      clauses.push({ $all: parts });
+    }
+  }
+
+  if (clauses.length === 0) {
+    return undefined;
+  }
+  return clauses.length === 1 ? clauses[0] : { $any: clauses };
 }
 
 /**

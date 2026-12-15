@@ -46,10 +46,10 @@ export function BuiThemePreview({ mode, styleObject }: IsolatedPreviewProps) {
         // This creates a scoped context where the variables take precedence
         ...styleObject,
         width: '100%',
-        backgroundColor: 'var(--bui-bg-surface-2)',
+        backgroundColor: 'var(--bui-bg-neutral-2)',
         padding: 'var(--bui-space-3)',
         borderRadius: 'var(--bui-radius-2)',
-        border: '1px solid var(--bui-border)',
+        border: '1px solid var(--bui-border-2)',
       }}
     >
       <Flex direction="column" gap="4">
@@ -92,7 +92,7 @@ export function BuiThemePreview({ mode, styleObject }: IsolatedPreviewProps) {
                   { value: 'option3', label: 'Option 3' },
                 ]}
               />
-              <Checkbox label="Checkbox Option" />
+              <Checkbox>Checkbox Option</Checkbox>
               <RadioGroup label="Radio Group" orientation="horizontal">
                 <Radio value="option-1">Option 1</Radio>
                 <Radio value="option-2">Option 2</Radio>

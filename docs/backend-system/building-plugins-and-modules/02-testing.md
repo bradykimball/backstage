@@ -57,7 +57,7 @@ interactions with the running test service.
 
 ### mock services
 
-The [`mockServices`](https://backstage.io/docs/reference/backend-test-utils.mockservices) object from `@backstage/backend-test-utils` provides service factory functions, and mocks for all core services that you can use to verify interactions between plugin and services.
+The [`mockServices`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html) object from `@backstage/backend-test-utils` provides service factory functions, and mocks for all core services that you can use to verify interactions between plugin and services.
 
 All mock services provide a factory function that is sufficient for most tests. Here's an example:
 
@@ -106,24 +106,24 @@ describe('myPlugin', () => {
 
 Available services:
 
-- [`auth`](https://backstage.io/docs/reference/backend-test-utils.mockservices.auth/)
-- [`cache`](https://backstage.io/docs/reference/backend-test-utils.mockservices.cache/)
-- [`database`](https://backstage.io/docs/reference/backend-test-utils.mockservices.database/)
-- [`discovery`](https://backstage.io/docs/reference/backend-test-utils.mockservices.discovery/)
-- [`events`](https://backstage.io/docs/reference/backend-test-utils.mockservices.events/)
-- [`httpAuth`](https://backstage.io/docs/reference/backend-test-utils.mockservices.httpAuth/)
-- [`httpRouter`](https://backstage.io/docs/reference/backend-test-utils.mockservices.httpRouter/)
-- [`lifecycle`](https://backstage.io/docs/reference/backend-test-utils.mockservices.lifecycle/)
-- [`logger`](https://backstage.io/docs/reference/backend-test-utils.mockservices.logger/)
-- [`permissions`](https://backstage.io/docs/reference/backend-test-utils.mockservices.permissions/)
-- [`rootConfig`](https://backstage.io/docs/reference/backend-test-utils.mockservices.rootConfig/)
-- [`rootHealth`](https://backstage.io/docs/reference/backend-test-utils.mockservices.rootHealth/)
-- [`rootHttpRouter`](https://backstage.io/docs/reference/backend-test-utils.mockservices.rootHttpRouter/)
-- [`rootLifecycle`](https://backstage.io/docs/reference/backend-test-utils.mockservices.rootLifecycle/)
-- [`rootLogger`](https://backstage.io/docs/reference/backend-test-utils.mockservices.rootLogger/)
-- [`scheduler`](https://backstage.io/docs/reference/backend-test-utils.mockservices.scheduler/)
-- [`urlReader`](https://backstage.io/docs/reference/backend-test-utils.mockservices.urlReader/)
-- [`userInfo`](https://backstage.io/docs/reference/backend-test-utils.mockservices.userInfo/)
+- [`auth`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#auth)
+- [`cache`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#cache)
+- [`database`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#database)
+- [`discovery`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#discovery)
+- [`events`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#events)
+- [`httpAuth`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#httpAuth)
+- [`httpRouter`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#httpRouter)
+- [`lifecycle`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#lifecycle)
+- [`logger`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#logger)
+- [`permissions`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#permissions)
+- [`rootConfig`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#rootConfig)
+- [`rootHealth`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#rootHealth)
+- [`rootHttpRouter`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#rootHttpRouter)
+- [`rootLifecycle`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#rootLifecycle/)
+- [`rootLogger`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#rootLogger/)
+- [`scheduler`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#scheduler/)
+- [`urlReader`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#urlReader/)
+- [`userInfo`](https://backstage.io/api/stable/modules/_backstage_backend-test-utils.index.mockServices.html#userInfo/)
 
 ## Testing Remote Service Interactions
 
@@ -143,7 +143,7 @@ Example:
 
 ```ts
 import { registerMswTestHooks } from '@backstage/backend-test-utils';
-import { rest } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 
 describe('read from remote', () => {
@@ -154,13 +154,9 @@ describe('read from remote', () => {
     expect.assertions(1);
 
     worker.use(
-      rest.get('https://remote-server.com/api/v3/foo', (req, res, ctx) => {
-        expect(req.headers.get('authorization')).toBe('Bearer fake');
-        return res(
-          ctx.status(200),
-          ctx.set('Content-Type', 'application/json'),
-          ctx.body(JSON.stringify({ value: 7 })),
-        );
+      http.get('https://remote-server.com/api/v3/foo', ({ request }) => {
+        expect(request.headers.get('authorization')).toBe('Bearer fake');
+        return HttpResponse.json({ value: 7 }, { status: 200 });
       }),
     );
 
@@ -238,6 +234,32 @@ it'll take into account when present.
 - `BACKSTAGE_TEST_DATABASE_POSTGRES17_CONNECTION_STRING`
 - `BACKSTAGE_TEST_DATABASE_POSTGRES13_CONNECTION_STRING`
 - `BACKSTAGE_TEST_DATABASE_MYSQL8_CONNECTION_STRING`
+
+`TestDatabases` creates databases as your tests ask for them, and drops them
+when the test file finishes. In PostgreSQL, every `DROP DATABASE` waits for an
+immediate checkpoint, which writes all changed data on the server to disk and
+waits for it to be synced. With many parallel test workers, these checkpoints
+can take tens of seconds each and make the `afterAll` hooks time out. The Docker
+based engines avoid this by keeping their data in memory. If you supply your own
+PostgreSQL server for tests, turn off durability on it, since the data is thrown
+away anyway.
+
+Only do this on a dedicated PostgreSQL server that holds nothing but disposable
+test data, such as a CI service container. `ALTER SYSTEM` changes the setting
+for every database on the server, and with `fsync` off an operating system
+crash or power failure can corrupt all of them beyond repair. Never use these
+settings on a shared development or production server.
+
+```sql
+ALTER SYSTEM SET fsync = off;
+ALTER SYSTEM SET synchronous_commit = off;
+ALTER SYSTEM SET full_page_writes = off;
+SELECT pg_reload_conf();
+```
+
+You could instead keep the data directory on a `tmpfs`, but then the test
+databases use memory, which can run out on CI machines that also run many test
+workers.
 
 ## Testing Service Factories
 

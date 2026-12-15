@@ -23,6 +23,7 @@ import { EntityKindFilter, EntityTypeFilter } from '../../filters';
 import { alertApiRef } from '@backstage/core-plugin-api';
 import { ApiProvider } from '@backstage/core-app-api';
 import { renderInTestApp, TestApiRegistry } from '@backstage/test-utils';
+import { mockApis } from '@backstage/frontend-test-utils';
 import { GetEntityFacetsResponse } from '@backstage/catalog-client';
 
 const entities: Entity[] = [
@@ -72,12 +73,7 @@ const apis = TestApiRegistry.from(
       } as GetEntityFacetsResponse),
     },
   ],
-  [
-    alertApiRef,
-    {
-      post: jest.fn(),
-    },
-  ],
+  [alertApiRef, mockApis.alert()],
 );
 
 describe('<EntityTypePicker/>', () => {
@@ -155,6 +151,30 @@ describe('<EntityTypePicker/>', () => {
     expect(updateFilters).toHaveBeenLastCalledWith({
       type: new EntityTypeFilter(['tool']),
     });
+  });
+
+  it('applies initialFilter when kind filter is set without a matching query parameter', async () => {
+    const updateFilters = jest.fn();
+    await renderInTestApp(
+      <ApiProvider apis={apis}>
+        <MockEntityListContextProvider
+          value={{
+            filters: { kind: new EntityKindFilter('component', 'Component') },
+            updateFilters,
+          }}
+        >
+          <EntityTypePicker initialFilter="service" />
+        </MockEntityListContextProvider>
+      </ApiProvider>,
+    );
+
+    await waitFor(() => screen.getByText('Type'));
+
+    // initialFilter should be applied; no subsequent call should clear it
+    expect(updateFilters).toHaveBeenCalledWith({
+      type: new EntityTypeFilter(['service']),
+    });
+    expect(updateFilters).not.toHaveBeenLastCalledWith({ type: undefined });
   });
 
   it('responds to external queryParameters changes', async () => {

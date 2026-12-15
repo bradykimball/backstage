@@ -15,8 +15,13 @@
  */
 
 export {
-  createSpecializedApp,
-  type CreateSpecializedAppOptions,
-} from './createSpecializedApp';
+  type BootstrapSpecializedApp,
+  type FinalizedSpecializedApp,
+  prepareSpecializedApp,
+  type PrepareSpecializedAppOptions,
+  type PreparedSpecializedApp,
+  type SpecializedAppSessionState,
+} from './prepareSpecializedApp';
 export { type FrontendPluginInfoResolver } from './createPluginInfoAttacher';
 export { type AppError, type AppErrorTypes } from './createErrorCollector';
+export { type ExtensionFactoryMiddleware } from './types';

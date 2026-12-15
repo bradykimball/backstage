@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 import { ConfigReader } from '@backstage/config';
+import { SignatureV4 } from '@smithy/signature-v4';
 import {
+  ANNOTATION_KUBERNETES_AWS_ACCOUNT_ID,
   ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE,
   ANNOTATION_KUBERNETES_AWS_CLUSTER_ID,
   ANNOTATION_KUBERNETES_AWS_EXTERNAL_ID,
@@ -22,7 +24,7 @@ import {
 import { AwsIamStrategy } from './AwsIamStrategy';
 
 const credsManager = {
-  getCredentialProvider: async () => ({
+  getCredentialProvider: jest.fn().mockResolvedValue({
     sdkCredentialProvider: {
       AccessKeyId: 'asdf',
     },
@@ -43,7 +45,7 @@ const signer = {
   }),
 };
 
-jest.mock('@aws-sdk/signature-v4', () => ({
+jest.mock('@smithy/signature-v4', () => ({
   SignatureV4: jest.fn().mockImplementation(() => signer),
 }));
 
@@ -56,6 +58,15 @@ jest.mock('@aws-sdk/credential-providers', () => ({
 
 describe('AwsIamStrategy#getCredential', () => {
   const config = new ConfigReader({});
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    credsManager.getCredentialProvider.mockResolvedValue({
+      sdkCredentialProvider: {
+        AccessKeyId: 'asdf',
+      },
+    });
+  });
 
   it('returns a presigned url', async () => {
     const strategy = new AwsIamStrategy({ config });
@@ -101,8 +112,115 @@ describe('AwsIamStrategy#getCredential', () => {
     );
   });
 
-  it('returns a presigned url for AWS credentials with assumed role', async () => {
+  it('uses account credentials directly without assuming another role', async () => {
     const strategy = new AwsIamStrategy({ config });
+    const accountCredentials = { AccessKeyId: 'account-specific' };
+    credsManager.getCredentialProvider.mockResolvedValue({
+      sdkCredentialProvider: accountCredentials,
+    });
+
+    await strategy.getCredential({
+      name: 'test-cluster',
+      url: '',
+      authMetadata: { [ANNOTATION_KUBERNETES_AWS_ACCOUNT_ID]: '123456789012' },
+    });
+
+    expect(credsManager.getCredentialProvider).toHaveBeenCalledWith({
+      accountId: '123456789012',
+    });
+    expect(credsManager.getCredentialProvider).toHaveBeenCalledTimes(1);
+    expect(fromTemporaryCredentials).not.toHaveBeenCalled();
+    expect(SignatureV4).toHaveBeenCalledWith(
+      expect.objectContaining({ credentials: accountCredentials }),
+    );
+    expect(signer.presign).toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    'propagates explicit account lookup errors without fallback (assume role: %s)',
+    async assumeRole => {
+      const strategy = new AwsIamStrategy({ config });
+      const error = new Error(
+        'There is no AWS integration that matches 123456789012',
+      );
+      credsManager.getCredentialProvider.mockRejectedValue(error);
+
+      await expect(
+        strategy.getCredential({
+          name: 'test-cluster',
+          url: '',
+          authMetadata: {
+            [ANNOTATION_KUBERNETES_AWS_ACCOUNT_ID]: '123456789012',
+            ...(assumeRole
+              ? {
+                  [ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE]:
+                    'arn:aws:iam::234567890123:role/ClusterAccess',
+                }
+              : {}),
+          },
+        }),
+      ).rejects.toBe(error);
+
+      expect(credsManager.getCredentialProvider).toHaveBeenCalledTimes(1);
+      expect(credsManager.getCredentialProvider).toHaveBeenCalledWith({
+        accountId: '123456789012',
+      });
+      expect(fromTemporaryCredentials).not.toHaveBeenCalled();
+      expect(SignatureV4).not.toHaveBeenCalled();
+      expect(signer.presign).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, 'external-id'])(
+    'uses account credentials to assume a separate cluster role (external ID: %s)',
+    async externalId => {
+      const strategy = new AwsIamStrategy({ config });
+      const accountCredentials = { AccessKeyId: 'account-specific' };
+      credsManager.getCredentialProvider.mockResolvedValue({
+        sdkCredentialProvider: accountCredentials,
+      });
+
+      await strategy.getCredential({
+        name: 'test-cluster',
+        url: '',
+        authMetadata: {
+          [ANNOTATION_KUBERNETES_AWS_ACCOUNT_ID]: '123456789012',
+          [ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE]:
+            'arn:aws:iam::234567890123:role/ClusterAccess',
+          ...(externalId
+            ? { [ANNOTATION_KUBERNETES_AWS_EXTERNAL_ID]: externalId }
+            : {}),
+        },
+      });
+
+      expect(credsManager.getCredentialProvider).toHaveBeenCalledWith({
+        accountId: '123456789012',
+      });
+      expect(credsManager.getCredentialProvider).toHaveBeenCalledTimes(1);
+      expect(fromTemporaryCredentials).toHaveBeenCalledWith({
+        clientConfig: { region: 'us-east-1' },
+        masterCredentials: accountCredentials,
+        params: {
+          ExternalId: externalId,
+          RoleArn: 'arn:aws:iam::234567890123:role/ClusterAccess',
+        },
+      });
+    },
+  );
+
+  it('returns a presigned url for AWS credentials with assumed role when no account config exists', async () => {
+    const strategy = new AwsIamStrategy({ config });
+
+    credsManager.getCredentialProvider.mockImplementation(
+      async (opts?: any) => {
+        if (opts?.arn) {
+          throw new Error(
+            'There is no AWS integration that matches the account',
+          );
+        }
+        return { sdkCredentialProvider: { AccessKeyId: 'asdf' } };
+      },
+    );
 
     const credential = await strategy.getCredential({
       name: 'test-cluster',
@@ -130,8 +248,63 @@ describe('AwsIamStrategy#getCredential', () => {
     });
   });
 
+  it('uses account-specific credentials as master credentials when account config exists for the assume role ARN', async () => {
+    const strategy = new AwsIamStrategy({ config });
+
+    const accountCreds = { AccessKeyId: 'account-specific' };
+    credsManager.getCredentialProvider.mockImplementation(
+      async (opts?: any) => {
+        if (opts?.arn) {
+          return {
+            accountId: '123456789012',
+            sdkCredentialProvider: accountCreds,
+          };
+        }
+        return { sdkCredentialProvider: { AccessKeyId: 'asdf' } };
+      },
+    );
+
+    const credential = await strategy.getCredential({
+      name: 'test-cluster',
+      url: '',
+      authMetadata: {
+        [ANNOTATION_KUBERNETES_AWS_ASSUME_ROLE]:
+          'arn:aws:iam::123456789012:role/MyRole',
+      },
+    });
+
+    expect(credential).toEqual({
+      type: 'bearer token',
+      token: 'k8s-aws-v1.aHR0cHM6Ly9odHRwczovL2V4YW1wbGUuY29tL2FzZGY_',
+    });
+    expect(credsManager.getCredentialProvider).toHaveBeenCalledWith({
+      arn: 'arn:aws:iam::123456789012:role/MyRole',
+    });
+    expect(fromTemporaryCredentials).toHaveBeenCalledWith({
+      clientConfig: {
+        region: 'us-east-1',
+      },
+      masterCredentials: accountCreds,
+      params: {
+        ExternalId: undefined,
+        RoleArn: 'arn:aws:iam::123456789012:role/MyRole',
+      },
+    });
+  });
+
   it('returns a presigned url for AWS credentials and passes the external id', async () => {
     const strategy = new AwsIamStrategy({ config });
+
+    credsManager.getCredentialProvider.mockImplementation(
+      async (opts?: any) => {
+        if (opts?.arn) {
+          throw new Error(
+            'There is no AWS integration that matches the account',
+          );
+        }
+        return { sdkCredentialProvider: { AccessKeyId: 'asdf' } };
+      },
+    );
 
     const credential = await strategy.getCredential({
       name: 'test-cluster',

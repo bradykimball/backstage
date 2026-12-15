@@ -54,4 +54,24 @@ export const examples: TemplateExample[] = [
       ],
     }),
   },
+  {
+    description:
+      'Fetch the DSN using an API base URL that matches the operator configured scaffolder.sentry.apiBaseUrl.',
+    example: yaml.stringify({
+      steps: [
+        {
+          id: 'fetch-sentry-dsn',
+          action: 'sentry:fetch:dsn',
+          name: 'Fetch DSN with the configured API base URL',
+          input: {
+            organizationSlug: 'my-org',
+            projectSlug: 'my-project',
+            apiBaseUrl: 'https://sentry.io/api/0/custom',
+            authToken:
+              'b14711beb516e1e910d2ede554dc1bf725654ef3c75e5a9106de9aec13d5df97',
+          },
+        },
+      ],
+    }),
+  },
 ];

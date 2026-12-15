@@ -14,4 +14,5 @@
  * limitations under the License.
  */
 export { Flex } from './Flex';
-export type { FlexProps } from './types';
+export { FlexDefinition } from './definition';
+export type { FlexProps, FlexOwnProps } from './types';
