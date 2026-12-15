@@ -1,0 +1,83 @@
+/*
+ * Copyright 2026 The Backstage Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bui-space-1);
+  min-width: 0;
+}
+
+.tileValue {
+  font-variant-numeric: tabular-nums;
+}
+
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.meterBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bui-space-2);
+}
+
+.meter {
+  position: relative;
+  height: 8px;
+  border-radius: var(--bui-radius-full);
+  background: var(--bui-bg-neutral-3);
+  overflow: visible;
+}
+
+.meterFill {
+  height: 100%;
+  border-radius: var(--bui-radius-full);
+  background: var(--viz-series-1);
+  transition: width 200ms ease;
+}
+
+.meter-ok {
+  background: var(--viz-series-1);
+}
+
+.meter-warning {
+  background: var(--viz-status-warning);
+}
+
+.meter-over {
+  background: var(--viz-status-critical);
+}
+
+.meterToday {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--viz-ink-primary);
+}
+
+@media (forced-colors: active) {
+  .meterFill {
+    background: CanvasText;
+  }
+}

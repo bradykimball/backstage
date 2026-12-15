@@ -1,0 +1,48 @@
+{
+  "name": "@internal/plugin-github-actions-budget-node",
+  "version": "0.1.0",
+  "description": "Node.js library for the GitHub Actions budget plugin: the usage provider contract and extension point",
+  "backstage": {
+    "role": "node-library",
+    "pluginId": "github-actions-budget",
+    "pluginPackages": [
+      "@internal/plugin-github-actions-budget",
+      "@internal/plugin-github-actions-budget-backend",
+      "@internal/plugin-github-actions-budget-common",
+      "@internal/plugin-github-actions-budget-node"
+    ]
+  },
+  "publishConfig": {
+    "access": "public",
+    "main": "dist/index.cjs.js",
+    "types": "dist/index.d.ts"
+  },
+  "private": true,
+  "homepage": "https://backstage.io",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/backstage/backstage",
+    "directory": "plugins/github-actions-budget-node"
+  },
+  "license": "Apache-2.0",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "backstage-cli package build",
+    "clean": "backstage-cli package clean",
+    "lint": "backstage-cli package lint",
+    "prepack": "backstage-cli package prepack",
+    "postpack": "backstage-cli package postpack",
+    "test": "backstage-cli package test"
+  },
+  "dependencies": {
+    "@backstage/backend-plugin-api": "workspace:^",
+    "@internal/plugin-github-actions-budget-common": "workspace:^"
+  },
+  "devDependencies": {
+    "@backstage/cli": "workspace:^"
+  }
+}

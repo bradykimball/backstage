@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: internal-plugin-github-actions-budget-common
+  title: '@internal/plugin-github-actions-budget-common'
+  description: Shared types and permissions for the GitHub Actions budget plugin
+spec:
+  lifecycle: experimental
+  type: backstage-common-library
+  owner: maintainers

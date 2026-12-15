@@ -1,0 +1,63 @@
+# Demo components for the GitHub Actions budget plugin. Each is linked to a
+# GitHub repository with the github.com/project-slug annotation, and owned by
+# one of the example teams, so that a team's budget covers its repositories.
+# The guest user is a member of team-a.
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: checkout-web
+  description: Storefront checkout, web front end
+  annotations:
+    github.com/project-slug: acme-demo/checkout-web
+spec:
+  type: website
+  lifecycle: production
+  owner: team-a
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: checkout-api
+  description: Storefront checkout API
+  annotations:
+    github.com/project-slug: acme-demo/checkout-api
+spec:
+  type: service
+  lifecycle: production
+  owner: team-a
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: checkout-mobile
+  description: Checkout in the iOS and Android apps
+  annotations:
+    github.com/project-slug: acme-demo/checkout-mobile
+spec:
+  type: website
+  lifecycle: production
+  owner: team-a
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: search-indexer
+  description: Builds the product search index
+  annotations:
+    github.com/project-slug: acme-demo/search-indexer
+spec:
+  type: service
+  lifecycle: production
+  owner: team-b
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: recommendations
+  description: Product recommendation models
+  annotations:
+    github.com/project-slug: acme-demo/recommendations
+spec:
+  type: service
+  lifecycle: experimental
+  owner: team-b

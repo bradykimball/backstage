@@ -413,6 +413,9 @@ catalog:
     # Example component for TechDocs
     - type: file
       target: ../../plugins/techdocs-backend/examples/documented-component/catalog-info.yaml
+    # Demo components linked to GitHub repositories, for the GitHub Actions budget plugin
+    - type: file
+      target: ../../plugins/github-actions-budget-backend/examples/demo-components.yaml
     # Backstage example templates
     - type: file
       target: ../../plugins/scaffolder-backend/sample-templates/all-templates.yaml
@@ -528,6 +531,26 @@ auth:
 
 permission:
   enabled: true
+
+githubActionsBudget:
+  # Where GitHub Actions usage comes from:
+  #   github - GitHub's enhanced billing usage API (needs an org owner or billing
+  #            manager token, or a GitHub App with org administration read)
+  #   http   - an internal usage platform serving the documented JSON contract
+  #   mock   - generated demo data, for local development only
+  usageSource: mock
+  # github:
+  #   host: github.com
+  #   organizations: [my-org]
+  # http:
+  #   url: https://usage.example.com/api/github-actions
+  #   token: ${USAGE_PLATFORM_TOKEN}
+  ingestion:
+    backfillMonths: 12
+  # Members of these groups may change any team's budget
+  adminGroups: [group:default/backstage]
+  # Optional entity annotation holding a default chargeback code
+  # chargebackCodeAnnotation: example.com/cost-center
 
 devTools:
   scheduledTasks:

@@ -1,0 +1,12 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: internal-plugin-github-actions-budget-backend
+  title: '@internal/plugin-github-actions-budget-backend'
+  description: >-
+    Backend for setting GitHub Actions budgets per team, tracking usage against
+    them and reporting chargeback
+spec:
+  lifecycle: experimental
+  type: backstage-backend-plugin
+  owner: maintainers

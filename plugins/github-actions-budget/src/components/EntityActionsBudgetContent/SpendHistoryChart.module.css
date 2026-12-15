@@ -1,0 +1,142 @@
+/*
+ * Copyright 2026 The Backstage Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+.root {
+  position: relative;
+  width: 100%;
+  min-height: 240px;
+}
+
+.grid {
+  stroke: var(--viz-grid);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.baseline {
+  stroke: var(--viz-ink-secondary);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.axisLabel {
+  fill: var(--viz-ink-secondary);
+  font-size: var(--bui-font-size-2);
+  font-family: inherit;
+}
+
+.directLabel {
+  fill: var(--viz-ink-secondary);
+  font-size: var(--bui-font-size-2);
+  font-weight: var(--bui-font-weight-bold);
+  font-family: inherit;
+}
+
+.bar {
+  fill: var(--viz-series-1);
+  transition: opacity 120ms ease;
+}
+
+.dimmed {
+  opacity: 0.45;
+}
+
+.forecast {
+  fill: none;
+  stroke: var(--viz-series-1);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.budgetLine {
+  stroke: var(--viz-ink-primary);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--bui-space-4);
+  margin-top: var(--bui-space-2);
+  padding-left: 56px;
+}
+
+.keyItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--bui-space-2);
+}
+
+.hitTarget {
+  fill: transparent;
+  cursor: default;
+}
+
+.tooltip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  min-width: 180px;
+  padding: var(--bui-space-2) var(--bui-space-3);
+  border: 1px solid var(--bui-border-1);
+  border-radius: var(--bui-radius-2);
+  background: var(--bui-bg-neutral-1);
+  color: var(--bui-fg-primary);
+  font-size: var(--bui-font-size-3);
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+  z-index: 1;
+}
+
+.tooltipTitle {
+  font-weight: var(--bui-font-weight-bold);
+  margin-bottom: var(--bui-space-1);
+}
+
+.tooltipRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--bui-space-4);
+  color: var(--bui-fg-secondary);
+}
+
+.tooltipRow span:last-child {
+  color: var(--bui-fg-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltipOver {
+  display: flex;
+  align-items: center;
+  gap: var(--bui-space-1);
+  margin-top: var(--bui-space-1);
+  font-weight: var(--bui-font-weight-bold);
+}
+
+.tooltipOver svg {
+  color: var(--viz-status-critical);
+}
+
+@media (forced-colors: active) {
+  .bar {
+    fill: CanvasText;
+  }
+  .forecast,
+  .budgetLine {
+    stroke: CanvasText;
+  }
+}

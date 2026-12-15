@@ -1,0 +1,12 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: internal-plugin-github-actions-budget-node
+  title: '@internal/plugin-github-actions-budget-node'
+  description: >-
+    Node.js library for the GitHub Actions budget plugin: the usage provider
+    contract and extension point
+spec:
+  lifecycle: experimental
+  type: backstage-node-library
+  owner: maintainers

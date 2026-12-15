@@ -42,6 +42,7 @@ import { appModuleHome } from './modules/appModuleHome';
 import { appModuleScaffolder } from './modules/appModuleScaffolder';
 import catalogPlugin from '@backstage/plugin-catalog/alpha';
 import InfoIcon from '@material-ui/icons/Info';
+import githubActionsBudgetPlugin from '@internal/plugin-github-actions-budget';
 
 /**
  * TechDocs does support the new frontend system so this conversion is not
@@ -92,6 +93,7 @@ const app = createApp({
     homePlugin,
     appVisualizerPlugin,
     kubernetesPlugin,
+    githubActionsBudgetPlugin,
     notFoundErrorPageModule,
     appModuleNav,
     appModuleHome,

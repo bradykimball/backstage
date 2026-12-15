@@ -70,6 +70,7 @@
     "@backstage/plugin-techdocs-backend": "workspace:^",
     "@backstage/plugin-techdocs-backend-module-zensical": "workspace:^",
     "@backstage/plugin-user-settings-backend": "workspace:^",
+    "@internal/plugin-github-actions-budget-backend": "workspace:^",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/auto-instrumentations-node": "^0.82.0",
     "@opentelemetry/core": "^3.0.0",

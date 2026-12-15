@@ -1,0 +1,62 @@
+/*
+ * Copyright 2026 The Backstage Authors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * Chart and status colours. Series and status values come from the
+ * validated reference data-viz palette, with dark mode stepped separately
+ * rather than flipped. Status colours always travel with an icon and label.
+ */
+.vizRoot {
+  --viz-series-1: #257de0;
+  --viz-status-good: #0aac23;
+  --viz-status-warning: #fbb315;
+  --viz-status-critical: #dc3c3d;
+  --viz-grid: var(--bui-border-1);
+  --viz-ink-secondary: var(--bui-fg-secondary);
+  --viz-ink-primary: var(--bui-fg-primary);
+}
+
+:global([data-theme-mode='dark']) .vizRoot {
+  /* Step 350 of the blue ramp: clears 3:1 on BUI dark surfaces (#424141, #333333) */
+  --viz-series-1: #519ced;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--bui-space-1);
+  white-space: nowrap;
+}
+
+.status svg {
+  flex-shrink: 0;
+}
+
+.statusNone svg {
+  color: var(--bui-fg-secondary);
+}
+
+.statusOk svg {
+  color: #0aac23;
+}
+
+.statusWarning svg {
+  color: #d28e05;
+}
+
+.statusOver svg {
+  color: #dc3c3d;
+}

@@ -1,0 +1,51 @@
+{
+  "name": "@internal/plugin-github-actions-budget-common",
+  "version": "0.1.0",
+  "description": "Shared types and permissions for the GitHub Actions budget plugin",
+  "backstage": {
+    "role": "common-library",
+    "pluginId": "github-actions-budget",
+    "pluginPackages": [
+      "@internal/plugin-github-actions-budget",
+      "@internal/plugin-github-actions-budget-backend",
+      "@internal/plugin-github-actions-budget-common",
+      "@internal/plugin-github-actions-budget-node"
+    ]
+  },
+  "publishConfig": {
+    "access": "public",
+    "main": "dist/index.cjs.js",
+    "module": "dist/index.esm.js",
+    "types": "dist/index.d.ts"
+  },
+  "private": true,
+  "homepage": "https://backstage.io",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/backstage/backstage",
+    "directory": "plugins/github-actions-budget-common"
+  },
+  "license": "Apache-2.0",
+  "sideEffects": false,
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "backstage-cli package build",
+    "clean": "backstage-cli package clean",
+    "lint": "backstage-cli package lint",
+    "prepack": "backstage-cli package prepack",
+    "postpack": "backstage-cli package postpack",
+    "start": "backstage-cli package start",
+    "test": "backstage-cli package test"
+  },
+  "dependencies": {
+    "@backstage/plugin-catalog-common": "workspace:^",
+    "@backstage/plugin-permission-common": "workspace:^"
+  },
+  "devDependencies": {
+    "@backstage/cli": "workspace:^"
+  }
+}
